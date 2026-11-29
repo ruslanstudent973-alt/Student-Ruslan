@@ -79,6 +79,12 @@ async function fetchInitialHomepageCatalog(): Promise<{
                 };
               })
           : [];
+        const mergedImages = [...safeImages];
+        for (const cv of colorVariants) {
+          if (cv.imageUrl && !mergedImages.includes(cv.imageUrl)) {
+            mergedImages.push(cv.imageUrl);
+          }
+        }
         const tags = Array.isArray(doc.tags)
           ? doc.tags.filter((t: unknown): t is string => typeof t === "string" && t.trim().length > 0)
           : [];
@@ -95,7 +101,7 @@ async function fetchInitialHomepageCatalog(): Promise<{
           isVipOnly: Boolean(doc.isVipOnly),
           description: String(doc.description || ""),
           category: String(doc.category || "Boshqa"),
-          images: safeImages,
+          images: mergedImages,
           video: typeof doc.video === "string" && !doc.video.startsWith("data:") ? doc.video : videosArr[0] || "",
           videos: videosArr,
           colorVariants,

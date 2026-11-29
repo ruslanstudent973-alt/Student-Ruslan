@@ -51,6 +51,7 @@ export interface CartItem {
   product: Product;
   size: string;
   selectedSize?: string;
+  selectedImage?: string;
   selectedColor?: string;
   selectedColorImage?: string;
   quantity: number;
@@ -73,6 +74,7 @@ export interface OrderItemVariant {
   productName: string;
   quantity: number;
   price: number;
+  selectedImage?: string;
   selectedColor?: string;
   selectedColorImage?: string;
   selectedSize?: string;
@@ -87,6 +89,7 @@ export interface Order {
   productName: string;
   size: string;
   selectedSize?: string;
+  selectedImage?: string;
   selectedColor?: string;
   selectedColorImage?: string;
   items?: OrderItemVariant[];

@@ -13,6 +13,7 @@ export interface IOrderItemVariant {
   productName: string;
   quantity: number;
   price: number;
+  selectedImage?: string;
   selectedColor?: string;
   selectedColorImage?: string;
   selectedSize?: string;
@@ -27,6 +28,7 @@ export interface IOrderDocument {
   productName: string;
   size: string;
   selectedSize?: string;
+  selectedImage?: string;
   selectedColor?: string;
   selectedColorImage?: string;
   items?: IOrderItemVariant[];
@@ -72,6 +74,7 @@ const OrderItemVariantSchema = new Schema<IOrderItemVariant>(
     productName: { type: String, default: "", trim: true },
     quantity: { type: Number, default: 1, min: 1 },
     price: { type: Number, default: 0, min: 0 },
+    selectedImage: { type: String, default: "", trim: true },
     selectedColor: { type: String, default: "", trim: true },
     selectedColorImage: { type: String, default: "", trim: true },
     selectedSize: { type: String, default: "", trim: true },
@@ -119,6 +122,11 @@ const OrderSchema = new Schema<IOrderDocument>(
       trim: true,
     },
     selectedSize: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    selectedImage: {
       type: String,
       default: "",
       trim: true,

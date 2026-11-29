@@ -1285,15 +1285,13 @@ export const DetailView: React.FC<{
     p: Product,
     sz: string,
     quantity?: number,
-    selectedColor?: string,
-    selectedColorImage?: string
+    selectedImage?: string
   ) => void;
   onAddToCart: (
     p: Product,
     sz: string,
     quantity?: number,
-    selectedColor?: string,
-    selectedColorImage?: string
+    selectedImage?: string
   ) => void;
   isWishlisted: boolean;
   onToggleWishlist: (productId: string) => void;
@@ -1318,13 +1316,20 @@ export const DetailView: React.FC<{
   safeFetchJSON,
   onOpenVipModal
 }) => {
-  const colorVariants = useMemo(
-    () =>
-      Array.isArray(product.colorVariants)
-        ? product.colorVariants.filter((cv) => cv && cv.name && cv.imageUrl)
-        : [],
-    [product.colorVariants]
-  );
+  const selectableImages = useMemo(() => {
+    const base = Array.isArray(product.images)
+      ? product.images
+          .filter((img): img is string => typeof img === 'string' && img.trim().length > 0)
+          .map((img) => img.trim())
+      : [];
+    const legacy = Array.isArray(product.colorVariants)
+      ? product.colorVariants
+          .map((cv) => (typeof cv?.imageUrl === 'string' ? cv.imageUrl.trim() : ''))
+          .filter(Boolean)
+      : [];
+    return Array.from(new Set([...base, ...legacy]));
+  }, [product.images, product.colorVariants]);
+
   const availableSizes = useMemo(
     () =>
       Array.isArray(product.sizes) && product.sizes.length > 0
@@ -1334,28 +1339,39 @@ export const DetailView: React.FC<{
   );
 
   const [activeMedia, setActiveMedia] = useState(0);
-  const [selectedColor, setSelectedColor] = useState<string>(colorVariants[0]?.name || '');
-  const [selectedColorImage, setSelectedColorImage] = useState<string>(
-    colorVariants[0]?.imageUrl || ''
-  );
-  const [heroOverrideImage, setHeroOverrideImage] = useState<string | null>(
-    colorVariants[0]?.imageUrl || null
-  );
+  const [selectedImage, setSelectedImage] = useState<string>(selectableImages[0] || '');
   const [selectedSize, setSelectedSize] = useState<string>(availableSizes[0] || 'Standard');
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
 
+  const mobileCarouselRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
-    const firstColor = colorVariants[0];
-    setSelectedColor(firstColor?.name || '');
-    setSelectedColorImage(firstColor?.imageUrl || '');
-    setHeroOverrideImage(firstColor?.imageUrl || null);
+    setSelectedImage(selectableImages[0] || '');
     setSelectedSize(availableSizes[0] || 'Standard');
     setActiveMedia(0);
-  }, [product.id, colorVariants, availableSizes]);
+    if (mobileCarouselRef.current) {
+      mobileCarouselRef.current.scrollTo({ left: 0, behavior: 'auto' });
+    }
+  }, [product.id, selectableImages, availableSizes]);
 
-  const mediaItems = [...(product.images || []), ...(product.videos || [])];
+  const mediaItems = useMemo(
+    () => [...selectableImages, ...(product.videos || [])],
+    [selectableImages, product.videos]
+  );
   const isVideo = (url: string) => url?.includes('.mp4') || url?.startsWith('data:video');
-  const activeHeroSrc = heroOverrideImage || mediaItems[activeMedia] || product.images?.[0] || '';
+  const activeHeroSrc = mediaItems[activeMedia] || selectedImage || selectableImages[0] || '';
+
+  const handleSelectVariantImage = (imgUrl: string, imgIdx: number) => {
+    playSound();
+    setSelectedImage(imgUrl);
+    setActiveMedia(imgIdx);
+    if (mobileCarouselRef.current && mobileCarouselRef.current.clientWidth > 0) {
+      mobileCarouselRef.current.scrollTo({
+        left: imgIdx * mobileCarouselRef.current.clientWidth,
+        behavior: 'smooth'
+      });
+    }
+  };
 
   const displayPrice = Math.round(product.pinduoduoPrice * MARKUP_RATE * CURRENCY_RATE);
   const displayOldPrice = product.oldPrice ? Math.round(product.oldPrice * MARKUP_RATE * CURRENCY_RATE) : null;
@@ -1369,8 +1385,8 @@ export const DetailView: React.FC<{
   const isVipLocked = Boolean(product.isVipOnly && !vipInfo.hasVipOnlyAccess);
 
   const validateVariantSelection = (): boolean => {
-    if (colorVariants.length > 0 && !selectedColor) {
-      notify("Iltimos, avval mahsulot rangini tanlang", 'error');
+    if (selectableImages.length > 0 && !selectedImage) {
+      notify("Iltimos, avval mahsulot variantini tanlang", 'error');
       return false;
     }
     if (availableSizes.length > 0 && !selectedSize) {
@@ -1420,15 +1436,16 @@ export const DetailView: React.FC<{
     }
   };
 
-  const mobileCarouselRef = useRef<HTMLDivElement | null>(null);
-
   const handleMobileCarouselScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     if (!el || el.clientWidth <= 0) return;
     const idx = Math.round(el.scrollLeft / el.clientWidth);
     if (idx !== activeMedia && idx >= 0 && idx < mediaItems.length) {
-      setHeroOverrideImage(null);
       setActiveMedia(idx);
+      const item = mediaItems[idx];
+      if (item && !isVideo(item)) {
+        setSelectedImage(item);
+      }
     }
   };
 
@@ -1485,15 +1502,17 @@ export const DetailView: React.FC<{
             {/* Pagination Dots on Top of Mobile Image Carousel */}
             {mediaItems.length > 1 && (
               <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/45 backdrop-blur-xs">
-                {mediaItems.map((_, idx) => {
-                  const isDotActive = !heroOverrideImage && activeMedia === idx;
+                {mediaItems.map((item, idx) => {
+                  const isDotActive = activeMedia === idx;
                   return (
                     <button
                       key={`mob-dot-${idx}`}
                       type="button"
                       onClick={() => {
-                        setHeroOverrideImage(null);
                         setActiveMedia(idx);
+                        if (item && !isVideo(item)) {
+                          setSelectedImage(item);
+                        }
                         if (mobileCarouselRef.current) {
                           mobileCarouselRef.current.scrollTo({
                             left: idx * mobileCarouselRef.current.clientWidth,
@@ -1511,48 +1530,35 @@ export const DetailView: React.FC<{
               </div>
             )}
 
-            {heroOverrideImage ? (
-              <div className="w-full h-full flex items-center justify-center p-4">
-                <SafeImage
-                  src={heroOverrideImage}
-                  alt={selectedColor ? `${product.name} - ${selectedColor}` : product.name}
-                  fallbackLabel={product.name}
-                  priority
-                  sizes="100vw"
-                  className="max-h-full max-w-full object-contain"
-                />
-              </div>
-            ) : (
-              <div
-                ref={mobileCarouselRef}
-                onScroll={handleMobileCarouselScroll}
-                className="w-full h-full flex overflow-x-auto snap-x snap-mandatory no-scrollbar"
-              >
-                {(mediaItems.length > 0 ? mediaItems : [product.images?.[0] || '']).map((item, idx) => (
-                  <div
-                    key={`mob-slide-${idx}`}
-                    className="w-full h-full shrink-0 snap-center flex items-center justify-center p-4"
-                  >
-                    {isVideo(item) ? (
-                      <video
-                        src={item}
-                        controls
-                        className="max-h-full max-w-full rounded-xl object-contain"
-                      />
-                    ) : (
-                      <SafeImage
-                        src={item}
-                        alt={`${product.name} ${idx + 1}`}
-                        fallbackLabel={product.name}
-                        priority={idx === 0}
-                        sizes="100vw"
-                        className="max-h-full max-w-full object-contain"
-                      />
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+            <div
+              ref={mobileCarouselRef}
+              onScroll={handleMobileCarouselScroll}
+              className="w-full h-full flex overflow-x-auto snap-x snap-mandatory no-scrollbar"
+            >
+              {(mediaItems.length > 0 ? mediaItems : [selectableImages[0] || '']).map((item, idx) => (
+                <div
+                  key={`mob-slide-${idx}`}
+                  className="w-full h-full shrink-0 snap-center flex items-center justify-center p-4"
+                >
+                  {isVideo(item) ? (
+                    <video
+                      src={item}
+                      controls
+                      className="max-h-full max-w-full rounded-xl object-contain"
+                    />
+                  ) : (
+                    <SafeImage
+                      src={item}
+                      alt={`${product.name} ${idx + 1}`}
+                      fallbackLabel={product.name}
+                      priority={idx === 0}
+                      sizes="100vw"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -1578,7 +1584,7 @@ export const DetailView: React.FC<{
                 ) : (
                   <SafeImage
                     src={activeHeroSrc}
-                    alt={selectedColor ? `${product.name} - ${selectedColor}` : product.name}
+                    alt={product.name}
                     fallbackLabel={product.name}
                     className="max-h-full max-w-full object-contain"
                   />
@@ -1590,7 +1596,7 @@ export const DetailView: React.FC<{
           {mediaItems.length > 1 && (
             <div className="flex gap-3 overflow-x-auto pb-1 no-scrollbar">
               {mediaItems.map((item, idx) => {
-                const isSelectedThumb = !heroOverrideImage && activeMedia === idx;
+                const isSelectedThumb = activeMedia === idx;
                 return (
                   <motion.button
                     key={idx}
@@ -1599,8 +1605,10 @@ export const DetailView: React.FC<{
                     whileTap={{ scale: 0.94 }}
                     onClick={() => {
                       playSound();
-                      setHeroOverrideImage(null);
                       setActiveMedia(idx);
+                      if (item && !isVideo(item)) {
+                        setSelectedImage(item);
+                      }
                     }}
                     className={`w-20 h-20 rounded-2xl overflow-hidden border-2 shrink-0 yuyu-glass-subtle transition-all ${
                       isSelectedThumb
@@ -1714,64 +1722,45 @@ export const DetailView: React.FC<{
             {product.description}
           </p>
 
-          {/* 1688 & Pinduoduo Style Image-Based Color Selector */}
-          {colorVariants.length > 0 && (
-            <div className="space-y-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+          {/* Image-Only Visual Variant Selector (Zero Color Labels) */}
+          {selectableImages.length > 0 && (
+            <div className="space-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-slate-700 dark:text-slate-300">
-                  Tanlangan rang:{' '}
-                  <span className="text-blue-600 dark:text-blue-400 font-bold">
-                    {selectedColor || 'Tanlanmagan'}
-                  </span>
+                  Variantni tanlang
                 </span>
                 <span className="text-[11px] font-mono text-slate-400">
-                  {colorVariants.length} xil rang
+                  {selectableImages.length} ta variant
                 </span>
               </div>
-              <div className="flex items-center gap-3 overflow-x-auto pb-2 pt-1 px-1 no-scrollbar snap-x">
-                {colorVariants.map((variant, idx) => {
-                  const isSelected = selectedColor === variant.name;
+              <div className="flex items-center gap-2.5 overflow-x-auto pb-1.5 pt-1 px-0.5 no-scrollbar snap-x">
+                {selectableImages.map((imgUrl, idx) => {
+                  const isSelected = selectedImage === imgUrl;
                   return (
                     <motion.button
-                      key={`${variant.name}-${idx}`}
+                      key={`variant-img-${idx}`}
                       type="button"
                       whileHover={{ y: -2 }}
-                      whileTap={{ scale: 0.96 }}
-                      onClick={() => {
-                        playSound();
-                        setSelectedColor(variant.name);
-                        setSelectedColorImage(variant.imageUrl);
-                        setHeroOverrideImage(variant.imageUrl);
-                      }}
-                      className="snap-start group shrink-0 flex flex-col items-center gap-1.5 text-center focus:outline-none"
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => handleSelectVariantImage(imgUrl, idx)}
+                      aria-label={`Variant ${idx + 1}`}
+                      aria-pressed={isSelected}
+                      className={`snap-start relative aspect-square w-16 h-16 sm:w-[72px] sm:h-[72px] shrink-0 rounded-xl overflow-hidden transition-all yuyu-glass-subtle focus:outline-none ${
+                        isSelected
+                          ? 'ring-2 ring-[#2563EB] border-2 border-[#2563EB] shadow-md shadow-blue-600/20'
+                          : 'border border-slate-200/80 dark:border-slate-700 opacity-85 hover:opacity-100 hover:border-slate-400'
+                      }`}
                     >
-                      <div
-                        className={`relative w-16 h-16 rounded-xl overflow-hidden transition-all yuyu-glass-subtle ${
-                          isSelected
-                            ? 'ring-2 ring-blue-600 border border-blue-600 shadow-md shadow-blue-600/20'
-                            : 'border border-slate-200/80 dark:border-slate-700 opacity-85 hover:opacity-100 hover:border-slate-400'
-                        }`}
-                      >
-                        <SafeImage
-                          src={variant.imageUrl}
-                          alt={variant.name}
-                          className="w-full h-full object-cover"
-                        />
-                        {isSelected && (
-                          <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-sm">
-                            <Check size={10} strokeWidth={3} />
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className={`text-[11px] font-medium max-w-[64px] truncate transition-colors ${
-                          isSelected
-                            ? 'text-blue-600 dark:text-blue-400 font-bold'
-                            : 'text-slate-600 dark:text-slate-400 group-hover:text-slate-900 dark:group-hover:text-white'
-                        }`}
-                      >
-                        {variant.name}
-                      </span>
+                      <SafeImage
+                        src={imgUrl}
+                        alt={`${product.name} #${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      {isSelected && (
+                        <span className="absolute top-1 right-1 w-5 h-5 rounded-full bg-[#2563EB] text-white flex items-center justify-center shadow-sm">
+                          <Check size={11} strokeWidth={3} />
+                        </span>
+                      )}
                     </motion.button>
                   );
                 })}
@@ -1879,8 +1868,7 @@ export const DetailView: React.FC<{
                       product,
                       selectedSize,
                       1,
-                      selectedColor || undefined,
-                      selectedColorImage || undefined
+                      selectedImage || selectableImages[0] || undefined
                     );
                   }}
                   className="w-full py-3.5 px-6 bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white font-semibold rounded-xl flex items-center justify-center gap-2.5 transition-colors text-sm"
@@ -1898,8 +1886,7 @@ export const DetailView: React.FC<{
                         product,
                         selectedSize,
                         1,
-                        selectedColor || undefined,
-                        selectedColorImage || undefined
+                        selectedImage || selectableImages[0] || undefined
                       );
                     }}
                     className="py-3 px-4 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 font-semibold rounded-xl flex items-center justify-center gap-2 transition-colors text-sm whitespace-nowrap"
@@ -1959,14 +1946,24 @@ export const DetailView: React.FC<{
       {/* ================= MOBILE STICKY BOTTOM PURCHASE BAR (< 768px) ================= */}
       <div className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-white/95 dark:bg-[#0B1224]/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800/80 px-3.5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] shadow-[0_-8px_28px_rgba(15,23,42,0.08)]">
         <div className="flex items-center justify-between gap-2.5">
-          <div className="min-w-0">
-            <p className="font-mono tabular-nums text-base font-bold text-[#0F294A] dark:text-blue-400 truncate">
-              {effectiveMobilePrice.toLocaleString()} so'm
-            </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {selectedColor ? `${selectedColor} · ` : ''}
-              {selectedSize}
-            </p>
+          <div className="flex items-center gap-2.5 min-w-0">
+            {selectedImage && (
+              <div className="w-10 h-10 rounded-lg overflow-hidden border border-[#2563EB]/45 bg-white dark:bg-slate-800 shrink-0">
+                <SafeImage
+                  src={selectedImage}
+                  alt={product.name}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="font-mono tabular-nums text-base font-bold text-[#0F294A] dark:text-blue-400 truncate">
+                {effectiveMobilePrice.toLocaleString()} so'm
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                Razmer: {selectedSize}
+              </p>
+            </div>
           </div>
 
           {isVipLocked ? (
@@ -1988,8 +1985,7 @@ export const DetailView: React.FC<{
                     product,
                     selectedSize,
                     1,
-                    selectedColor || undefined,
-                    selectedColorImage || undefined
+                    selectedImage || selectableImages[0] || undefined
                   );
                 }}
                 className="min-h-[46px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-200/80 dark:border-slate-700 font-semibold text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
@@ -2005,8 +2001,7 @@ export const DetailView: React.FC<{
                     product,
                     selectedSize,
                     1,
-                    selectedColor || undefined,
-                    selectedColorImage || undefined
+                    selectedImage || selectableImages[0] || undefined
                   );
                 }}
                 className="min-h-[46px] px-4 rounded-xl bg-[#0F294A] dark:bg-blue-600 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap shadow-md shadow-[#0F294A]/20"

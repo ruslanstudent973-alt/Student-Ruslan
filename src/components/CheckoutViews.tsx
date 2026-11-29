@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   ShoppingCart, ChevronLeft, Trash2, CreditCard, Package, Truck, MapPin,
   Copy, UploadCloud, ShieldCheck, Loader2, Check, Receipt, Clock, CheckCircle2, ArrowRight,
-  Crown, Wallet, Zap, XCircle, RefreshCw, AlertCircle, X, Upload
+  Crown, Wallet, Zap, XCircle, RefreshCw, AlertCircle, X, Upload, ZoomIn
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Order, Product, User, View, ResaleListing } from '../types';
@@ -35,8 +35,7 @@ export const CartView: React.FC<{
     product: Product,
     size: string,
     quantity?: number,
-    selectedColor?: string,
-    selectedColorImage?: string
+    selectedImage?: string
   ) => void;
   onBack: () => void;
   playSound: () => void;
@@ -131,7 +130,8 @@ export const CartView: React.FC<{
                   const regularPrice = getRegularPriceUzs(item.product);
                   const itemPrice = getEffectiveProductPriceUzs(item.product, currentUser);
                   const hasVipDiscount = itemPrice < regularPrice;
-                  const resolvedThumb = item.selectedColorImage || item.product.images?.[0];
+                  const resolvedThumb =
+                    item.selectedImage || item.selectedColorImage || item.product.images?.[0];
                   const resolvedSize = item.selectedSize || item.size || 'Standard';
                   return (
                     <motion.div
@@ -148,7 +148,7 @@ export const CartView: React.FC<{
                         <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl sm:rounded-2xl bg-white/75 dark:bg-slate-800/75 border border-white/80 dark:border-slate-700/60 p-1.5 sm:p-2 shrink-0 flex items-center justify-center overflow-hidden">
                           <SafeImage
                             src={resolvedThumb}
-                            alt={item.selectedColor ? `${item.product.name} - ${item.selectedColor}` : item.product.name}
+                            alt={item.product.name}
                             className="w-full h-full object-contain"
                           />
                         </div>
@@ -161,11 +161,6 @@ export const CartView: React.FC<{
                             {item.product.name}
                           </h3>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            {item.selectedColor && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-800/70 text-[10px] sm:text-[11px] font-semibold text-[#1D4ED8] dark:text-blue-300">
-                                <span>Rang: {item.selectedColor}</span>
-                              </span>
-                            )}
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-[10px] sm:text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                               <span>Razmer: {resolvedSize}</span>
                             </span>
@@ -357,7 +352,8 @@ export const CartDrawer: React.FC<{
               ) : (
                 cart.map((item: any) => {
                   const itemPrice = getEffectiveProductPriceUzs(item.product, currentUser);
-                  const resolvedThumb = item.selectedColorImage || item.product.images?.[0];
+                  const resolvedThumb =
+                    item.selectedImage || item.selectedColorImage || item.product.images?.[0];
                   const resolvedSize = item.selectedSize || item.size || 'Standard';
                   return (
                     <div
@@ -383,13 +379,8 @@ export const CartDrawer: React.FC<{
                           {item.product.name}
                         </h3>
                         <div className="flex flex-wrap items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
-                          {item.selectedColor && (
-                            <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-medium">
-                              {item.selectedColor}
-                            </span>
-                          )}
                           <span className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-medium">
-                            {resolvedSize}
+                            Razmer: {resolvedSize}
                           </span>
                           {(item.quantity || 1) > 1 && <span>× {item.quantity}</span>}
                         </div>
@@ -475,7 +466,7 @@ export const PaymentView: React.FC<{
   product: Product;
   quantity?: number;
   selectedSize?: string;
-  selectedColor?: string;
+  selectedImage?: string;
   selectedColorImage?: string;
   onConfirm: (receipt: string, addr: string, finalPrice: number, usedPromo?: string, cashbackUsed?: number) => void;
   onBack: () => void;
@@ -489,7 +480,7 @@ export const PaymentView: React.FC<{
   product,
   quantity = 1,
   selectedSize,
-  selectedColor,
+  selectedImage,
   selectedColorImage,
   onConfirm,
   onBack,
@@ -499,6 +490,7 @@ export const PaymentView: React.FC<{
   currentUser,
   storeConfig
 }) => {
+  const resolvedVariantImage = selectedImage || selectedColorImage || product.images?.[0] || '';
   const activeDeliveryRates: Array<{ region: string; price: number }> =
     Array.isArray(storeConfig?.deliveryRates) && storeConfig.deliveryRates.length > 0
       ? storeConfig.deliveryRates
@@ -690,26 +682,21 @@ export const PaymentView: React.FC<{
         >
           <ChevronLeft size={18} />
         </motion.button>
-        {selectedColorImage && (
-          <div className="w-12 h-12 rounded-xl overflow-hidden border-2 border-[#2563EB]/40 bg-white dark:bg-slate-800 shrink-0 shadow-sm">
+        {resolvedVariantImage && (
+          <div className="w-14 h-14 rounded-2xl overflow-hidden border-2 border-[#2563EB]/45 bg-white dark:bg-slate-800 shrink-0 shadow-sm">
             <SafeImage
-              src={selectedColorImage}
-              alt={selectedColor || product.name}
+              src={resolvedVariantImage}
+              alt={product.name}
               className="w-full h-full object-cover"
             />
           </div>
         )}
-        <div className="space-y-1">
+        <div className="space-y-1 min-w-0">
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
             {t.paymentTitle}
           </h1>
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm text-slate-500 dark:text-slate-400">{product.name}</p>
-            {selectedColor && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-800/70 text-[11px] font-semibold text-[#1D4ED8] dark:text-blue-300">
-                Rang: {selectedColor}
-              </span>
-            )}
+            <p className="text-sm text-slate-500 dark:text-slate-400 truncate">{product.name}</p>
             {selectedSize && (
               <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                 Razmer: {selectedSize}
@@ -1135,18 +1122,21 @@ export const ReceiptView: React.FC<{
             </div>
             <div className="flex justify-between gap-4 items-center">
               <span className="text-slate-500">Tanlangan variant</span>
-              <span className="inline-flex items-center gap-2 font-medium text-right text-slate-900 dark:text-white">
-                {order.selectedColorImage && (
-                  <img
-                    src={order.selectedColorImage}
-                    alt={order.selectedColor || 'Rang'}
-                    className="w-7 h-7 rounded-lg object-cover border border-slate-200 dark:border-slate-700"
+              <span className="inline-flex items-center gap-2.5 font-medium text-right text-slate-900 dark:text-white">
+                {(order.selectedImage || order.selectedColorImage || order.items?.[0]?.selectedImage || order.items?.[0]?.selectedColorImage) && (
+                  <SafeImage
+                    src={
+                      order.selectedImage ||
+                      order.selectedColorImage ||
+                      order.items?.[0]?.selectedImage ||
+                      order.items?.[0]?.selectedColorImage ||
+                      ''
+                    }
+                    alt={order.productName}
+                    className="w-10 h-10 rounded-xl object-cover border border-[#2563EB]/40 shadow-xs"
                   />
                 )}
-                <span>
-                  {order.selectedColor ? `Rang: ${order.selectedColor} | ` : ''}
-                  Razmer: {order.selectedSize || order.size || 'Standard'}
-                </span>
+                <span>Razmer: {order.selectedSize || order.size || 'Standard'}</span>
               </span>
             </div>
             <div className="flex justify-between gap-4">
@@ -1408,6 +1398,12 @@ export const OrdersView: React.FC<{
   const [resaleModalOrder, setResaleModalOrder] = useState<Order | null>(null);
   const [cargoPayModalOrder, setCargoPayModalOrder] = useState<Order | null>(null);
   const [refreshingCargo, setRefreshingCargo] = useState(false);
+  const [previewOrderImage, setPreviewOrderImage] = useState<{
+    src: string;
+    title: string;
+    orderId: string;
+    size: string;
+  } | null>(null);
 
   const onRefreshRef = useRef(onRefreshOrders);
   useEffect(() => {
@@ -1556,23 +1552,46 @@ export const OrdersView: React.FC<{
                     </div>
 
                     <div className="flex items-start gap-4">
-                      {(o.selectedColorImage || o.receiptImage) && (
-                        <img
-                          src={o.selectedColorImage || o.receiptImage}
-                          alt={o.selectedColor || 'Buyurtma'}
-                          className="w-16 h-16 rounded-xl object-cover border border-white/70 dark:border-slate-700 shrink-0"
-                        />
-                      )}
+                      {(() => {
+                        const matchedProduct = products.find((p) => p.id === o.productId);
+                        const orderedThumb =
+                          o.selectedImage ||
+                          o.selectedColorImage ||
+                          o.items?.[0]?.selectedImage ||
+                          o.items?.[0]?.selectedColorImage ||
+                          matchedProduct?.images?.[0] ||
+                          o.receiptImage;
+                        if (!orderedThumb) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewOrderImage({
+                                src: orderedThumb,
+                                title: o.productName,
+                                orderId: o.id,
+                                size: o.selectedSize || o.size || 'Standard'
+                              })
+                            }
+                            aria-label="Tanlangan rasmni kattalashtirish"
+                            className="group relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border-2 border-[#2563EB]/35 hover:border-[#2563EB] bg-white dark:bg-slate-800 shrink-0 cursor-zoom-in transition-colors"
+                          >
+                            <SafeImage
+                              src={orderedThumb}
+                              alt={o.productName}
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute bottom-1 right-1 w-5 h-5 rounded-md bg-slate-950/70 text-white flex items-center justify-center opacity-85 group-hover:opacity-100 transition-opacity">
+                              <ZoomIn size={11} />
+                            </span>
+                          </button>
+                        );
+                      })()}
                       <div className="flex-1 min-w-0 space-y-1.5">
                         <h3 className="font-display font-semibold text-base text-slate-900 dark:text-white truncate">
                           {o.productName}
                         </h3>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {o.selectedColor && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-800/70 text-[11px] font-semibold text-[#1D4ED8] dark:text-blue-300">
-                              <span>Rang: {o.selectedColor}</span>
-                            </span>
-                          )}
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                             <span>Razmer: {o.selectedSize || o.size || 'Standard'}</span>
                           </span>
@@ -1789,6 +1808,50 @@ export const OrdersView: React.FC<{
             notify={notify}
             safeFetchJSON={safeFetchJSON}
           />
+        )}
+        {previewOrderImage && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setPreviewOrderImage(null)}
+            className="fixed inset-0 z-[140] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 12 }}
+              transition={{ duration: 0.18 }}
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-lg yuyu-glass-strong rounded-3xl p-4 sm:p-5 border border-white/20 shadow-2xl space-y-3"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400">
+                    {previewOrderImage.orderId} · Razmer: {previewOrderImage.size}
+                  </p>
+                  <h4 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+                    {previewOrderImage.title}
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewOrderImage(null)}
+                  aria-label="Yopish"
+                  className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors shrink-0"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 flex items-center justify-center p-2 max-h-[72vh]">
+                <SafeImage
+                  src={previewOrderImage.src}
+                  alt={previewOrderImage.title}
+                  className="max-h-[68vh] max-w-full object-contain rounded-xl"
+                />
+              </div>
+            </motion.div>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>

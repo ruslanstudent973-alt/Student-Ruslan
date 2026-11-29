@@ -647,19 +647,15 @@ async function loadAllDataFromDb(db: Db) {
       .toArray()
   ]);
 
-  const products = rawProducts.map((p: any) => ({
-    ...p,
-    images: Array.isArray(p.images)
-      ? p.images.map((img: any, idx: number) =>
-          isLargeDataUri(img) ? `/api/media/product/${encodeURIComponent(p.id)}/${idx}` : img
-        )
-      : [],
-    videos: Array.isArray(p.videos)
-      ? p.videos.map((vid: any, idx: number) =>
-          isLargeDataUri(vid) ? `/api/media/product-video/${encodeURIComponent(p.id)}/${idx}` : vid
-        )
-      : p.videos,
-    colorVariants: Array.isArray(p.colorVariants)
+  const products = rawProducts.map((p: any) => {
+    const baseImages = Array.isArray(p.images)
+      ? p.images
+          .map((img: any, idx: number) =>
+            isLargeDataUri(img) ? `/api/media/product/${encodeURIComponent(p.id)}/${idx}` : img
+          )
+          .filter(Boolean)
+      : [];
+    const safeColorVariants = Array.isArray(p.colorVariants)
       ? p.colorVariants
           .filter((cv: any) => cv && typeof cv === "object" && cv.name && cv.imageUrl)
           .map((cv: any, idx: number) => ({
@@ -668,9 +664,25 @@ async function loadAllDataFromDb(db: Db) {
               ? `/api/media/product-color/${encodeURIComponent(p.id)}/${idx}`
               : String(cv.imageUrl)
           }))
-      : [],
-    sizes: Array.isArray(p.sizes) ? p.sizes : []
-  }));
+      : [];
+    const mergedImages = [...baseImages];
+    for (const cv of safeColorVariants) {
+      if (cv.imageUrl && !mergedImages.includes(cv.imageUrl)) {
+        mergedImages.push(cv.imageUrl);
+      }
+    }
+    return {
+      ...p,
+      images: mergedImages,
+      videos: Array.isArray(p.videos)
+        ? p.videos.map((vid: any, idx: number) =>
+            isLargeDataUri(vid) ? `/api/media/product-video/${encodeURIComponent(p.id)}/${idx}` : vid
+          )
+        : p.videos,
+      colorVariants: safeColorVariants,
+      sizes: Array.isArray(p.sizes) ? p.sizes : []
+    };
+  });
 
   const sanitizedProductById = new Map<string, any>();
   for (const p of products) {
@@ -1632,12 +1644,49 @@ router.post("/orders", async (req, res) => {
       }
     }
 
+    const sanitizeOrderImage = (raw: unknown): string => {
+      if (typeof raw !== "string") return "";
+      const val = raw.trim();
+      if (!val || val.length > 5_000_000) return "";
+      if (
+        val.startsWith("https://") ||
+        val.startsWith("http://") ||
+        val.startsWith("/api/") ||
+        val.startsWith("/images/") ||
+        val.startsWith("data:image/")
+      ) {
+        return val;
+      }
+      return "";
+    };
+
+    const resolvedSelectedImage =
+      sanitizeOrderImage(rawOrder.selectedImage) ||
+      sanitizeOrderImage(rawOrder.selectedColorImage);
+
+    const normalizedItems = Array.isArray(rawOrder.items)
+      ? rawOrder.items.map((item: any) => {
+          const itemImg =
+            sanitizeOrderImage(item?.selectedImage) ||
+            sanitizeOrderImage(item?.selectedColorImage) ||
+            resolvedSelectedImage;
+          return {
+            ...item,
+            selectedImage: itemImg,
+            selectedColorImage: itemImg || item?.selectedColorImage || "",
+          };
+        })
+      : rawOrder.items;
+
     const initialTracking = String(rawOrder.trackingCode || rawOrder.trackNumber || "").trim();
     const createdTimestamp = rawOrder.timestamp || Date.now();
     const newOrder: Record<string, any> = {
       ...rawOrder,
       id: orderId,
       telegramId: rawOrder.telegramId || rawOrder.userId || "",
+      selectedImage: resolvedSelectedImage,
+      selectedColorImage: resolvedSelectedImage || sanitizeOrderImage(rawOrder.selectedColorImage),
+      ...(normalizedItems ? { items: normalizedItems } : {}),
       timestamp: createdTimestamp,
       cargoStatus: 1,
       cargoWeightKg: 0,

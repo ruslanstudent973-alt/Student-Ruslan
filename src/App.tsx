@@ -250,6 +250,7 @@ const App: React.FC<{
     product: Product;
     size: string;
     selectedSize?: string;
+    selectedImage?: string;
     selectedColor?: string;
     selectedColorImage?: string;
     quantity?: number;
@@ -678,13 +679,18 @@ const App: React.FC<{
       product,
       size,
       selectedSize,
-      selectedColor,
+      selectedImage,
       selectedColorImage,
       quantity = 1,
       cartItemId
     } = pendingOrderData;
     const safeQty = Math.max(1, Math.round(quantity || 1));
     const resolvedSize = selectedSize || size || 'Standard';
+    const resolvedImage =
+      (selectedImage && selectedImage.trim()) ||
+      (selectedColorImage && selectedColorImage.trim()) ||
+      product.images?.[0] ||
+      '';
     const actualPrice =
       typeof finalPrice === 'number'
         ? finalPrice
@@ -698,16 +704,16 @@ const App: React.FC<{
       productName: safeQty > 1 ? `${product.name} (${safeQty} dona)` : product.name,
       size: resolvedSize,
       selectedSize: resolvedSize,
-      selectedColor: selectedColor || undefined,
-      selectedColorImage: selectedColorImage || undefined,
+      selectedImage: resolvedImage || undefined,
+      selectedColorImage: resolvedImage || undefined,
       items: [
         {
           productId: product.id,
           productName: product.name,
           quantity: safeQty,
           price: actualPrice,
-          selectedColor: selectedColor || undefined,
-          selectedColorImage: selectedColorImage || undefined,
+          selectedImage: resolvedImage || undefined,
+          selectedColorImage: resolvedImage || undefined,
           selectedSize: resolvedSize
         }
       ],
@@ -767,12 +773,15 @@ const App: React.FC<{
       fetchData();
       triggerPushPermissionPrompt('order');
 
-      const variantLine = savedOrder.selectedColor
-        ? `Rang: ${savedOrder.selectedColor} | Razmer: ${savedOrder.selectedSize || savedOrder.size}`
-        : `Razmer: ${savedOrder.selectedSize || savedOrder.size}`;
+      const resolvedOrderSize = savedOrder.selectedSize || savedOrder.size || 'Standard';
+      const orderImageUrl = savedOrder.selectedImage || savedOrder.selectedColorImage || '';
+      const imageLine =
+        orderImageUrl.startsWith('https://') || orderImageUrl.startsWith('http://')
+          ? `\nTanlangan rasm: ${orderImageUrl}`
+          : '';
 
       sendTelegramNotification(
-        `YUYU Shop Yangi Buyurtma To'lovi\nTovar: ${savedOrder.productName}\n${variantLine}\nNarx: ${savedOrder.price.toLocaleString()} so'm\nMijoz: ${currentUser.username}\nManzil: ${address}\nBuyurtma ID: ${savedOrder.id}`
+        `YUYU Shop Yangi Buyurtma To'lovi\nTovar: ${savedOrder.productName}\nRazmer: ${resolvedOrderSize}${imageLine}\nNarx: ${savedOrder.price.toLocaleString()} so'm\nMijoz: ${currentUser.username}\nManzil: ${address}\nBuyurtma ID: ${savedOrder.id}`
       );
     } catch {
       notify("Buyurtmani saqlashda xatolik yuz berdi", 'error');
@@ -940,18 +949,28 @@ const App: React.FC<{
     product: Product,
     size: string,
     quantity = 1,
-    selectedColor?: string,
-    selectedColorImage?: string
+    selectedImage?: string
   ) => {
     playClickSound();
     const safeQty = Math.max(1, Math.min(20, Math.round(quantity || 1)));
-    const normalizedColor = selectedColor?.trim() || '';
-    const existingIdx = cart.findIndex(
-      (item) =>
+    const resolvedSize = size || 'Standard';
+    const resolvedImage =
+      (selectedImage && selectedImage.trim()) ||
+      product.images?.[0] ||
+      '';
+    const existingIdx = cart.findIndex((item) => {
+      const itemSize = item.selectedSize || item.size || 'Standard';
+      const itemImage =
+        (item.selectedImage && item.selectedImage.trim()) ||
+        (item.selectedColorImage && item.selectedColorImage.trim()) ||
+        item.product?.images?.[0] ||
+        '';
+      return (
         item.product?.id === product.id &&
-        item.size === size &&
-        (item.selectedColor || '') === normalizedColor
-    );
+        itemSize === resolvedSize &&
+        itemImage === resolvedImage
+      );
+    });
     let updated: any[];
     if (existingIdx > -1) {
       updated = cart.map((item, idx) =>
@@ -959,33 +978,29 @@ const App: React.FC<{
           ? {
               ...item,
               quantity: (item.quantity || 1) + safeQty,
-              selectedColor: normalizedColor || item.selectedColor,
-              selectedColorImage: selectedColorImage || item.selectedColorImage
+              selectedImage: resolvedImage || item.selectedImage,
+              selectedColorImage: resolvedImage || item.selectedColorImage
             }
           : item
       );
     } else {
       const newItem = {
-        id: Date.now().toString(),
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         product,
-        size,
-        selectedSize: size,
-        selectedColor: normalizedColor || undefined,
-        selectedColorImage: selectedColorImage || undefined,
+        size: resolvedSize,
+        selectedSize: resolvedSize,
+        selectedImage: resolvedImage || undefined,
+        selectedColorImage: resolvedImage || undefined,
         quantity: safeQty
       };
       updated = [...cart, newItem];
     }
     setCart(updated);
     syncCartToMongo(updated);
-    const labelParts = [
-      normalizedColor ? `Rang: ${normalizedColor}` : '',
-      `Razmer: ${size}`
-    ].filter(Boolean);
     notify(
       safeQty > 1
-        ? `Savatga qo'shildi (${safeQty} dona · ${labelParts.join(' | ')})`
-        : `Savatga qo'shildi (${labelParts.join(' | ')})`,
+        ? `Savatga qo'shildi (${safeQty} dona · Razmer: ${resolvedSize})`
+        : `Savatga qo'shildi (Razmer: ${resolvedSize})`,
       'success'
     );
   };
@@ -1311,14 +1326,15 @@ const App: React.FC<{
             t={t}
             product={selectedProduct}
             onBack={() => navigate('catalog')}
-            onOrder={(p, sz, qty = 1, selColor, selColorImg) => {
+            onOrder={(p, sz, qty = 1, selImg) => {
               playClickSound();
+              const resolvedImg = selImg || p.images?.[0];
               setPendingOrderData({
                 product: p,
                 size: sz,
                 selectedSize: sz,
-                selectedColor: selColor,
-                selectedColorImage: selColorImg,
+                selectedImage: resolvedImg,
+                selectedColorImage: resolvedImg,
                 quantity: qty
               });
               navigate('payment');
@@ -1343,12 +1359,14 @@ const App: React.FC<{
             onRemove={removeFromCart}
             onCheckout={(item) => {
               playClickSound();
+              const resolvedImg =
+                item.selectedImage || item.selectedColorImage || item.product?.images?.[0];
               setPendingOrderData({
                 product: item.product,
                 size: item.selectedSize || item.size,
                 selectedSize: item.selectedSize || item.size,
-                selectedColor: item.selectedColor,
-                selectedColorImage: item.selectedColorImage,
+                selectedImage: resolvedImg,
+                selectedColorImage: resolvedImg,
                 quantity: item.quantity || 1,
                 cartItemId: item.id
               });
@@ -1373,7 +1391,7 @@ const App: React.FC<{
             product={pendingOrderData.product}
             quantity={pendingOrderData.quantity || 1}
             selectedSize={pendingOrderData.selectedSize || pendingOrderData.size}
-            selectedColor={pendingOrderData.selectedColor}
+            selectedImage={pendingOrderData.selectedImage}
             selectedColorImage={pendingOrderData.selectedColorImage}
             promoCodes={promoCodes}
             currentUser={currentUser}
@@ -1803,12 +1821,14 @@ const App: React.FC<{
         onRemove={removeFromCart}
         onCheckout={(item) => {
           playClickSound();
+          const resolvedImg =
+            item.selectedImage || item.selectedColorImage || item.product?.images?.[0];
           setPendingOrderData({
             product: item.product,
             size: item.selectedSize || item.size,
             selectedSize: item.selectedSize || item.size,
-            selectedColor: item.selectedColor,
-            selectedColorImage: item.selectedColorImage,
+            selectedImage: resolvedImg,
+            selectedColorImage: resolvedImg,
             quantity: item.quantity || 1,
             cartItemId: item.id
           });

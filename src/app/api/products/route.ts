@@ -77,6 +77,12 @@ function serializeProduct(doc: any) {
           };
         })
     : [];
+  const mergedImages = [...safeImages];
+  for (const cv of colorVariantsArr) {
+    if (cv.imageUrl && !mergedImages.includes(cv.imageUrl)) {
+      mergedImages.push(cv.imageUrl);
+    }
+  }
   const tagsArr = Array.isArray(rest.tags)
     ? rest.tags
         .filter((t: unknown): t is string => typeof t === "string" && t.trim().length > 0)
@@ -87,7 +93,7 @@ function serializeProduct(doc: any) {
     id: resolvedId,
     price: numericPrice,
     pinduoduoPrice: numericPrice,
-    images: safeImages,
+    images: mergedImages,
     video: typeof rest.video === "string" && rest.video.trim() ? rest.video : videosArr[0] || "",
     videos: videosArr,
     colorVariants: colorVariantsArr,
@@ -313,10 +319,13 @@ export async function POST(request: NextRequest) {
       .slice(0, 30);
 
     const rawImages = Array.isArray(body.images) ? body.images : [];
-    const images = rawImages
-      .filter(isSafeMediaUrl)
-      .map((u: string) => u.trim())
-      .slice(0, 20);
+    const images = Array.from(
+      new Set<string>(
+        rawImages
+          .filter(isSafeMediaUrl)
+          .map((u: string) => u.trim())
+      )
+    ).slice(0, 30);
 
     if (images.length === 0 && colorVariants.length > 0) {
       for (const cv of colorVariants) {
@@ -400,6 +409,16 @@ export async function POST(request: NextRequest) {
             const idx = Number(img.split("/").pop());
             if (!Number.isNaN(idx) && Array.isArray(existing.images) && existing.images[idx]) {
               return existing.images[idx];
+            }
+          }
+          if (img.startsWith("/api/media/product-color/")) {
+            const idx = Number(img.split("/").pop());
+            if (
+              !Number.isNaN(idx) &&
+              Array.isArray(existing.colorVariants) &&
+              existing.colorVariants[idx]?.imageUrl
+            ) {
+              return existing.colorVariants[idx].imageUrl;
             }
           }
           return img;

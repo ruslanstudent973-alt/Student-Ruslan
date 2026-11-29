@@ -1,11 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
-  ChevronLeft, LogOut, Camera, Edit3, Save, Heart, Ticket, Package, Users,
+  ChevronLeft, ChevronRight, LogOut, Camera, Edit3, Save, Heart, Ticket, Package, Users,
   MessageCircle, PlusCircle, Grid, ClipboardList, Image as ImageIcon, Handshake,
   BarChart3, Copy, Check, Search, Trash2, Plus, UploadCloud, X, Send, Loader2,
   MapPin, Video, Play, Zap, Lock, UserPlus, Calendar, Sun, Moon, Star, ShieldCheck, ShieldAlert,
   Clock, CheckCircle2, Volume2, VolumeX, Crown, Gavel, Wallet, TrendingUp, XCircle, Truck, Scale, AlertCircle,
-  Sparkles, Tag, RefreshCw, Cpu
+  Sparkles, Tag, RefreshCw, Cpu, ZoomIn
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell
@@ -1149,6 +1149,14 @@ const AdminOrderCard: React.FC<{
   const [savingCargoWeigh, setSavingCargoWeigh] = useState(false);
   const [approvingCargo, setApprovingCargo] = useState(false);
   const [updatingStage, setUpdatingStage] = useState<CargoStage | 'track' | null>(null);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  const orderedImage =
+    order.selectedImage ||
+    order.selectedColorImage ||
+    order.items?.[0]?.selectedImage ||
+    order.items?.[0]?.selectedColorImage ||
+    '';
 
   const currentCargoStage = normalizeCargoStage(order.cargoStatus, order.status);
   const isDone = order.status === 'delivered' || order.status === 'paid';
@@ -1203,14 +1211,22 @@ const AdminOrderCard: React.FC<{
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3.5 min-w-0">
-          {order.selectedColorImage && (
-            <div className="w-14 h-14 rounded-2xl overflow-hidden border-2 border-[#2563EB]/40 bg-white dark:bg-slate-800 shrink-0 shadow-sm">
+          {orderedImage && (
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(true)}
+              aria-label="Tanlangan mahsulot rasmini kattalashtirish"
+              className="group relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border-2 border-[#2563EB]/45 hover:border-[#2563EB] bg-white dark:bg-slate-800 shrink-0 shadow-sm cursor-zoom-in transition-colors"
+            >
               <SafeImage
-                src={order.selectedColorImage}
-                alt={order.selectedColor || order.productName}
+                src={orderedImage}
+                alt={order.productName}
                 className="w-full h-full object-cover"
               />
-            </div>
+              <span className="absolute bottom-1 right-1 w-6 h-6 rounded-lg bg-slate-950/75 text-white flex items-center justify-center shadow-sm group-hover:bg-[#2563EB] transition-colors">
+                <ZoomIn size={12} />
+              </span>
+            </button>
           )}
           <div className="space-y-1 min-w-0">
             <p className="font-mono text-xs font-semibold text-[#0F294A] dark:text-blue-400">
@@ -1220,14 +1236,19 @@ const AdminOrderCard: React.FC<{
               {order.productName}
             </h3>
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {order.selectedColor && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-800/70 text-[11px] font-semibold text-[#1D4ED8] dark:text-blue-300">
-                  <span>Rang: {order.selectedColor}</span>
-                </span>
-              )}
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                 <span>Razmer: {order.selectedSize || order.size || 'Standard'}</span>
               </span>
+              {orderedImage && (
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-800/70 text-[11px] font-semibold text-[#1D4ED8] dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors"
+                >
+                  <ZoomIn size={11} />
+                  <span>Rasmni ko&apos;rish</span>
+                </button>
+              )}
             </div>
             <p className="text-xs text-slate-500 pt-0.5">
               Mijoz: {order.username}
@@ -1235,6 +1256,53 @@ const AdminOrderCard: React.FC<{
             </p>
           </div>
         </div>
+
+        <AnimatePresence>
+          {lightboxOpen && orderedImage && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setLightboxOpen(false)}
+              className="fixed inset-0 z-[140] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.94, y: 12 }}
+                transition={{ duration: 0.18 }}
+                onClick={(e) => e.stopPropagation()}
+                className="relative w-full max-w-xl yuyu-glass-strong rounded-3xl p-4 sm:p-5 border border-white/20 shadow-2xl space-y-3"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400">
+                      {order.id} · Razmer: {order.selectedSize || order.size || 'Standard'}
+                    </p>
+                    <h4 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+                      {order.productName}
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxOpen(false)}
+                    aria-label="Yopish"
+                    className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors shrink-0"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <div className="rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 flex items-center justify-center p-2 max-h-[72vh]">
+                  <SafeImage
+                    src={orderedImage}
+                    alt={order.productName}
+                    className="max-h-[68vh] max-w-full object-contain rounded-xl"
+                  />
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <div className="flex items-center gap-2 shrink-0">
           <span
@@ -1618,35 +1686,28 @@ export const AdminAddProductView: React.FC<{
     isBlobPreview?: boolean;
     uploading?: boolean;
   };
-  type ColorVariantDraftItem = {
-    id: string;
-    name: string;
-    previewUrl: string;
-    url?: string;
-    file?: File;
-    isBlobPreview?: boolean;
-  };
 
-  const [imageItems, setImageItems] = useState<MediaDraftItem[]>(() =>
-    (productToEdit?.images || []).map((url, idx) => ({
+  const [imageItems, setImageItems] = useState<MediaDraftItem[]>(() => {
+    const baseUrls = Array.isArray(productToEdit?.images) ? [...productToEdit.images] : [];
+    const legacyUrls = Array.isArray(productToEdit?.colorVariants)
+      ? productToEdit.colorVariants
+          .map((cv) => (typeof cv?.imageUrl === 'string' ? cv.imageUrl.trim() : ''))
+          .filter(Boolean)
+      : [];
+    const mergedUniqueUrls = Array.from(
+      new Set([...baseUrls.map((u) => (typeof u === 'string' ? u.trim() : '')).filter(Boolean), ...legacyUrls])
+    );
+    return mergedUniqueUrls.map((url, idx) => ({
       id: `img-init-${idx}-${Date.now()}`,
       previewUrl: url,
       url
-    }))
-  );
+    }));
+  });
   const [videoItems, setVideoItems] = useState<MediaDraftItem[]>(() =>
     (productToEdit?.videos || []).map((url, idx) => ({
       id: `vid-init-${idx}-${Date.now()}`,
       previewUrl: url,
       url
-    }))
-  );
-  const [colorVariantItems, setColorVariantItems] = useState<ColorVariantDraftItem[]>(() =>
-    (productToEdit?.colorVariants || []).map((cv, idx) => ({
-      id: `cv-${idx}-${Date.now()}`,
-      name: cv.name || '',
-      previewUrl: cv.imageUrl || '',
-      url: cv.imageUrl || ''
     }))
   );
 
@@ -1688,62 +1749,30 @@ export const AdminAddProductView: React.FC<{
       videoItems.forEach((item) => {
         if (item.isBlobPreview) URL.revokeObjectURL(item.previewUrl);
       });
-      colorVariantItems.forEach((item) => {
-        if (item.isBlobPreview && item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-      });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const addColorVariantRow = () => {
+  const setAsPrimaryImage = (idx: number) => {
+    if (idx <= 0) return;
     playSound();
-    setColorVariantItems((prev) => [
-      ...prev,
-      {
-        id: `cv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name: '',
-        previewUrl: ''
-      }
-    ]);
+    setImageItems((prev) => {
+      if (idx < 0 || idx >= prev.length) return prev;
+      const picked = prev[idx];
+      return [picked, ...prev.filter((_, i) => i !== idx)];
+    });
   };
 
-  const updateColorVariantName = (idx: number, name: string) => {
-    setColorVariantItems((prev) =>
-      prev.map((item, i) => (i === idx ? { ...item, name } : item))
-    );
-  };
-
-  const handleColorVariantFile = (idx: number, e: React.ChangeEvent<HTMLInputElement>) => {
+  const moveImage = (idx: number, direction: -1 | 1) => {
+    const targetIdx = idx + direction;
     playSound();
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const blobUrl = URL.createObjectURL(file);
-    setColorVariantItems((prev) =>
-      prev.map((item, i) => {
-        if (i !== idx) return item;
-        if (item.isBlobPreview && item.previewUrl) {
-          URL.revokeObjectURL(item.previewUrl);
-        }
-        return {
-          ...item,
-          previewUrl: blobUrl,
-          url: undefined,
-          file,
-          isBlobPreview: true
-        };
-      })
-    );
-    e.target.value = '';
-  };
-
-  const removeColorVariantRow = (idx: number) => {
-    playSound();
-    setColorVariantItems((prev) => {
-      const target = prev[idx];
-      if (target?.isBlobPreview && target.previewUrl) {
-        URL.revokeObjectURL(target.previewUrl);
-      }
-      return prev.filter((_, i) => i !== idx);
+    setImageItems((prev) => {
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const temp = next[idx];
+      next[idx] = next[targetIdx];
+      next[targetIdx] = temp;
+      return next;
     });
   };
 
@@ -1803,18 +1832,12 @@ export const AdminAddProductView: React.FC<{
   const handleGenerateAiCopy = async () => {
     playSound();
     setAiCopyError(null);
-    let firstDataImage =
-      imageItems.find(
-        (item) => typeof item.url === 'string' && item.url.startsWith('data:image/')
-      )?.url ||
-      colorVariantItems.find(
-        (item) => typeof item.url === 'string' && item.url.startsWith('data:image/')
-      )?.url;
+    let firstDataImage = imageItems.find(
+      (item) => typeof item.url === 'string' && item.url.startsWith('data:image/')
+    )?.url;
 
     if (!firstDataImage) {
-      const pendingImgFile =
-        imageItems.find((item) => item.file)?.file ||
-        colorVariantItems.find((item) => item.file)?.file;
+      const pendingImgFile = imageItems.find((item) => item.file)?.file;
       if (pendingImgFile) {
         try {
           firstDataImage = await readFileAsDataUrl(pendingImgFile);
@@ -1824,17 +1847,11 @@ export const AdminAddProductView: React.FC<{
       }
     }
 
-    const firstRemoteImageUrl =
-      imageItems.find(
-        (item) =>
-          typeof item.url === 'string' &&
-          (item.url.startsWith('https://') || item.url.startsWith('http://'))
-      )?.url ||
-      colorVariantItems.find(
-        (item) =>
-          typeof item.url === 'string' &&
-          (item.url.startsWith('https://') || item.url.startsWith('http://'))
-      )?.url;
+    const firstRemoteImageUrl = imageItems.find(
+      (item) =>
+        typeof item.url === 'string' &&
+        (item.url.startsWith('https://') || item.url.startsWith('http://'))
+    )?.url;
 
     if (!form.name.trim() && !firstDataImage && !firstRemoteImageUrl) {
       const msg = "Avval mahsulot nomini kiriting yoki rasm tanlang";
@@ -2133,27 +2150,13 @@ export const AdminAddProductView: React.FC<{
     }
     playSound();
 
-    const activeColorRows = colorVariantItems.filter(
-      (cv) => cv.name.trim().length > 0 || Boolean(cv.file || cv.url || cv.previewUrl)
-    );
-    for (const cv of activeColorRows) {
-      if (!cv.name.trim()) {
-        notify("Har bir qo'shilgan rang varianti uchun rang nomini kiriting (masalan: Qora, Oq)", 'error');
-        return;
-      }
-      if (!cv.file && !cv.url && !cv.previewUrl) {
-        notify(`"${cv.name.trim()}" rangi uchun rasm yuklang`, 'error');
-        return;
-      }
-    }
-
     if (form.name.trim().length < 2) {
       notify("Mahsulot nomi kamida 2 ta belgidan iborat bo'lishi kerak", 'error');
       return;
     }
 
-    if (!form.price || (imageItems.length === 0 && activeColorRows.length === 0)) {
-      notify("Iltimos, narxi va kamida bitta rasm (yoki rang rasmi) kiriting", 'error');
+    if (!form.price || imageItems.length === 0) {
+      notify("Iltimos, narxi va kamida bitta mahsulot rasmini yuklang", 'error');
       return;
     }
 
@@ -2172,8 +2175,7 @@ export const AdminAddProductView: React.FC<{
     try {
       const hasPendingUploads =
         imageItems.some((item) => item.file && !item.url) ||
-        videoItems.some((item) => item.file && !item.url) ||
-        activeColorRows.some((item) => item.file && !item.url);
+        videoItems.some((item) => item.file && !item.url);
 
       if (hasPendingUploads) {
         setSavingStatus('uploading');
@@ -2181,32 +2183,13 @@ export const AdminAddProductView: React.FC<{
       }
 
       // 1-qadam: Barcha yangi fayllarni avval /api/upload ga yuklab URL olish
-      const uploadedMainImages = await Promise.all(
+      const finalImages = await Promise.all(
         imageItems.map(async (item) => {
           if (item.url) return item.url;
           if (!item.file) return item.previewUrl;
           return uploadSingleFileToApi(item.file, 'img');
         })
       );
-
-      const finalColorVariants = await Promise.all(
-        activeColorRows.map(async (cv) => {
-          const uploadedUrl = cv.url
-            ? cv.url
-            : cv.file
-            ? await uploadSingleFileToApi(cv.file, 'img')
-            : cv.previewUrl;
-          return {
-            name: cv.name.trim(),
-            imageUrl: uploadedUrl
-          };
-        })
-      );
-
-      const finalImages =
-        uploadedMainImages.length > 0
-          ? uploadedMainImages
-          : finalColorVariants.map((cv) => cv.imageUrl);
 
       const finalVideos = await Promise.all(
         videoItems.map(async (item) => {
@@ -2229,7 +2212,7 @@ export const AdminAddProductView: React.FC<{
         category: form.category.trim() || 'Boshqa',
         images: finalImages,
         videos: finalVideos.length > 0 ? finalVideos : undefined,
-        colorVariants: finalColorVariants,
+        colorVariants: [],
         tags: finalTags,
         sizes: parsedSizeList.length > 0 ? parsedSizeList : ['Standard'],
         rating: productToEdit?.rating || 5,
@@ -2278,7 +2261,7 @@ export const AdminAddProductView: React.FC<{
     <div className="space-y-8">
       <PageHeader
         title={productToEdit ? 'Mahsulotni tahrirlash' : "Yangi mahsulot qo'shish"}
-        subtitle="Mahsulot ma'lumotlari, narxi, rang rasmlari va razmerlarini kiriting"
+        subtitle="Mahsulot ma'lumotlari, narxi, variant rasmlari va razmerlarini kiriting"
         onBack={() => {
           playSound();
           onBack();
@@ -2552,108 +2535,6 @@ export const AdminAddProductView: React.FC<{
             )}
           </div>
 
-          {/* 1688 & Pinduoduo Style Rang variantlari (Rasm bilan) Block */}
-          <div className="space-y-3 p-4 rounded-2xl yuyu-glass-subtle border border-blue-200/70 dark:border-blue-900/50">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Rang variantlari (Rasm bilan — 1688 / Pinduoduo uslubida)
-                </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Har bir rangning o'z rasmini Cloudflare R2 ga yuklang
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={Boolean(savingStatus)}
-                onClick={addColorVariantRow}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-white text-xs font-semibold transition-colors shadow-sm disabled:opacity-50 whitespace-nowrap"
-              >
-                <Plus size={14} />
-                <span>Rang qo'shish</span>
-              </button>
-            </div>
-
-            {colorVariantItems.length === 0 ? (
-              <div className="py-5 px-4 rounded-xl border border-dashed border-slate-300/80 dark:border-slate-700 text-center text-xs text-slate-500 dark:text-slate-400">
-                Hozircha rang variantlari qo'shilmagan. Yuqoridagi &quot;Rang qo'shish&quot; tugmasini bosing.
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {colorVariantItems.map((cv, idx) => (
-                  <div
-                    key={cv.id}
-                    className="p-3 rounded-xl bg-white/85 dark:bg-slate-900/85 border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center gap-3"
-                  >
-                    <label className="w-16 h-16 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 overflow-hidden shrink-0 flex flex-col items-center justify-center cursor-pointer hover:border-[#2563EB] transition-colors bg-slate-50 dark:bg-slate-800/60 relative group">
-                      {cv.previewUrl ? (
-                        <>
-                          <img
-                            src={cv.previewUrl}
-                            alt={cv.name || `Rang ${idx + 1}`}
-                            className="w-full h-full object-cover"
-                          />
-                          <div className="absolute inset-0 bg-slate-950/55 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity">
-                            <UploadCloud size={15} />
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <UploadCloud size={17} className="text-slate-400" />
-                          <span className="text-[10px] text-slate-400 mt-0.5">Rasm</span>
-                        </>
-                      )}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        disabled={Boolean(savingStatus)}
-                        onChange={(e) => handleColorVariantFile(idx, e)}
-                      />
-                    </label>
-
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                        Rang nomi #{idx + 1}
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Masalan: Qora, Oq, To'q ko'k..."
-                        value={cv.name}
-                        disabled={Boolean(savingStatus)}
-                        onChange={(e) => updateColorVariantName(idx, e.target.value)}
-                        className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium outline-none focus:border-[#2563EB]"
-                      />
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl yuyu-glass-subtle text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer hover:border-[#2563EB]">
-                        <UploadCloud size={14} className="text-[#2563EB]" />
-                        <span>{cv.previewUrl ? 'Almashtirish' : 'Rasm yuklash'}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          disabled={Boolean(savingStatus)}
-                          onChange={(e) => handleColorVariantFile(idx, e)}
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        disabled={Boolean(savingStatus)}
-                        onClick={() => removeColorVariantRow(idx)}
-                        className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-600 hover:border-red-300 transition-colors"
-                        aria-label="Rang variantini o'chirish"
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Tavsif</label>
@@ -2879,20 +2760,28 @@ export const AdminAddProductView: React.FC<{
 
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                Mahsulot rasmlari ({imageItems.length})
-              </p>
+              <div>
+                <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Mahsulot rasmlari va variantlari ({imageItems.length})
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Har bir yuklangan rasm xaridor uchun tanlanadigan variant bo&apos;ladi. 1-rasm asosiy muqova hisoblanadi.
+                </p>
+              </div>
               {isAnalyzingImage && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#2563EB] dark:text-blue-400">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#2563EB] dark:text-blue-400 shrink-0">
                   <Loader2 size={12} className="animate-spin" />
                   <span>Tahlil qilinmoqda...</span>
                 </span>
               )}
             </div>
-            <div className="flex flex-wrap gap-3">
-              <label className="w-24 h-24 sm:w-28 sm:h-28 border-2 border-dashed border-slate-300/80 dark:border-slate-700 rounded-2xl flex flex-col items-center justify-center text-slate-400 cursor-pointer hover:bg-white/70 dark:hover:bg-slate-800/60 hover:border-[#2563EB] transition-colors">
+            <div className="grid grid-cols-3 sm:grid-cols-3 gap-3">
+              <label className="aspect-square border-2 border-dashed border-slate-300/80 dark:border-slate-700 rounded-2xl flex flex-col items-center justify-center text-slate-400 cursor-pointer hover:bg-white/70 dark:hover:bg-slate-800/60 hover:border-[#2563EB] transition-colors p-2 text-center">
                 <ImageIcon size={22} />
-                <span className="text-[11px] mt-1 font-medium">Yuklash</span>
+                <span className="text-[11px] mt-1 font-medium text-slate-600 dark:text-slate-300">
+                  Rasmlar yuklash
+                </span>
+                <span className="text-[9px] text-slate-400 mt-0.5">Ko&apos;p rasm tanlash</span>
                 <input
                   type="file"
                   className="hidden"
@@ -2903,27 +2792,38 @@ export const AdminAddProductView: React.FC<{
                 />
               </label>
               {imageItems.map((img, realIndex) => {
-                  const isScanningThis =
-                    isAnalyzingImage &&
-                    (analyzingImageId ? analyzingImageId === img.id : realIndex === 0);
-                  return (
-                    <div
-                      key={img.id}
-                      className={`w-24 h-24 sm:w-28 sm:h-28 rounded-2xl relative border overflow-hidden transition-colors ${
-                        isScanningThis
-                          ? 'border-[#2563EB] ring-2 ring-blue-500/40'
-                          : 'border-slate-200 dark:border-slate-700'
-                      }`}
-                    >
+                const isScanningThis =
+                  isAnalyzingImage &&
+                  (analyzingImageId ? analyzingImageId === img.id : realIndex === 0);
+                const isPrimary = realIndex === 0;
+                return (
+                  <div
+                    key={img.id}
+                    className={`rounded-2xl relative border overflow-hidden transition-colors bg-white dark:bg-slate-900 flex flex-col ${
+                      isScanningThis
+                        ? 'border-[#2563EB] ring-2 ring-blue-500/40'
+                        : isPrimary
+                        ? 'border-[#2563EB] ring-1 ring-blue-500/30'
+                        : 'border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    <div className="relative aspect-square w-full overflow-hidden">
                       <img
                         src={img.previewUrl}
                         alt={`Mahsulot rasmi #${realIndex + 1}`}
                         className="w-full h-full object-cover"
                       />
 
+                      {isPrimary && (
+                        <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#2563EB] text-white text-[9px] font-bold shadow-sm z-10">
+                          <Star size={9} className="fill-current" />
+                          <span>Asosiy</span>
+                        </span>
+                      )}
+
                       {/* Scanning Pulse Loading Overlay (only on 1 primary image during AI text generation) */}
                       {isScanningThis && (
-                        <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[1.5px] flex flex-col items-center justify-center gap-1.5 p-2 text-center overflow-hidden">
+                        <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[1.5px] flex flex-col items-center justify-center gap-1.5 p-2 text-center overflow-hidden z-20">
                           <motion.div
                             aria-hidden="true"
                             initial={{ y: -48 }}
@@ -2944,7 +2844,7 @@ export const AdminAddProductView: React.FC<{
                       )}
 
                       {!isScanningThis && img.uploading && (
-                        <div className="absolute inset-x-1 bottom-1 px-1.5 py-0.5 rounded-lg bg-slate-950/75 text-white text-[9px] font-medium flex items-center justify-center gap-1">
+                        <div className="absolute inset-x-1 bottom-1 px-1.5 py-0.5 rounded-lg bg-slate-950/75 text-white text-[9px] font-medium flex items-center justify-center gap-1 z-10">
                           <Loader2 size={9} className="animate-spin" />
                           <span>Yuklanmoqda</span>
                         </div>
@@ -2955,13 +2855,53 @@ export const AdminAddProductView: React.FC<{
                         disabled={Boolean(savingStatus) || isScanningThis}
                         onClick={() => removeMedia(realIndex, 'img')}
                         aria-label="Rasmni o'chirish"
-                        className="absolute top-1.5 right-1.5 p-1 bg-slate-900/80 text-white rounded-full disabled:opacity-40 z-20"
+                        className="absolute top-1.5 right-1.5 p-1 bg-slate-900/80 hover:bg-red-600 text-white rounded-full disabled:opacity-40 transition-colors z-20"
                       >
-                        <X size={12} />
+                        <X size={11} />
                       </button>
                     </div>
-                  );
-                })}
+
+                    {imageItems.length > 1 && (
+                      <div className="flex items-center justify-between gap-0.5 px-1 py-1 bg-slate-50/95 dark:bg-slate-800/95 border-t border-slate-200/70 dark:border-slate-700/70">
+                        <button
+                          type="button"
+                          disabled={Boolean(savingStatus) || realIndex === 0}
+                          onClick={() => moveImage(realIndex, -1)}
+                          aria-label="Chapga surish"
+                          className="p-1 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 transition-colors"
+                        >
+                          <ChevronLeft size={12} />
+                        </button>
+                        {!isPrimary ? (
+                          <button
+                            type="button"
+                            disabled={Boolean(savingStatus)}
+                            onClick={() => setAsPrimaryImage(realIndex)}
+                            title="Asosiy muqova qilish"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-semibold text-[#2563EB] dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-colors"
+                          >
+                            <Star size={10} />
+                            <span>Asosiy</span>
+                          </button>
+                        ) : (
+                          <span className="text-[9px] font-mono font-semibold text-slate-400">
+                            #1
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={Boolean(savingStatus) || realIndex === imageItems.length - 1}
+                          onClick={() => moveImage(realIndex, 1)}
+                          aria-label="O'ngga surish"
+                          className="p-1 rounded-md text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 transition-colors"
+                        >
+                          <ChevronRight size={12} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
