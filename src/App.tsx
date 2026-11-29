@@ -22,7 +22,7 @@ import {
   customRequestToProduct
 } from './components/CustomRequestComponents';
 import {
-  CartView, PaymentView, ReceiptView, OrdersView
+  CartView, CartDrawer, PaymentView, ReceiptView, OrdersView
 } from './components/CheckoutViews';
 import {
   ProfileView, StatsView, AdminOrdersView, AdminAddProductView,
@@ -38,7 +38,7 @@ import {
   AiAssistantView,
   FloatingAiDrawer,
   INITIAL_AI_MESSAGES,
-  AiChatEntry
+  type AiChatEntry
 } from './components/AiAssistantViews';
 import {
   LiveAuctionView,
@@ -229,7 +229,17 @@ const safeFetchJSON = async (url: string, options?: RequestInit, retries = 3) =>
   }
 };
 
-const App: React.FC = () => {
+const App: React.FC<{
+  initialProducts?: Product[];
+  initialBanners?: Banner[];
+  initialCategories?: Array<{ slug: string; name: string; imageUrl?: string; sortOrder?: number }>;
+  initialStoreConfig?: Record<string, any> | null;
+}> = ({
+  initialProducts = [],
+  initialBanners = [],
+  initialCategories = [],
+  initialStoreConfig = null
+}) => {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [themeHydrated, setThemeHydrated] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
@@ -262,9 +272,11 @@ const App: React.FC = () => {
 
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [allUsers, setAllUsers] = useState<User[]>([]);
-  const [allProducts, setAllProducts] = useState<Product[]>([]);
+  const [allProducts, setAllProducts] = useState<Product[]>(initialProducts);
   const [orders, setOrders] = useState<Order[]>([]);
-  const [banners, setBanners] = useState<Banner[]>([]);
+  const [banners, setBanners] = useState<Banner[]>(initialBanners);
+  const [dbCategories, setDbCategories] = useState<Array<{ slug: string; name: string; imageUrl?: string; sortOrder?: number }>>(initialCategories);
+  const [storeConfig, setStoreConfig] = useState<Record<string, any> | null>(initialStoreConfig);
   const [productVideos, setProductVideos] = useState<ProductVideo[]>([]);
   const [customRequests, setCustomRequests] = useState<CustomRequest[]>([]);
   const [pendingSellerPayoutActionsCount, setPendingSellerPayoutActionsCount] = useState<number>(0);
@@ -272,8 +284,9 @@ const App: React.FC = () => {
   const [pendingAffiliatePayoutsCount, setPendingAffiliatePayoutsCount] = useState<number>(0);
   const [securityAttacks24h, setSecurityAttacks24h] = useState<number>(0);
   const [pendingDeepLinkProductId, setPendingDeepLinkProductId] = useState<string | null>(null);
-  const [isInitialLoaded, setIsInitialLoaded] = useState(false);
+  const [isInitialLoaded, setIsInitialLoaded] = useState(initialProducts.length > 0);
   const [isVipModalOpen, setIsVipModalOpen] = useState(false);
+  const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
 
   const t = translations.uz;
 
@@ -312,13 +325,28 @@ const App: React.FC = () => {
     return () => document.removeEventListener('click', handleGlobalClick, true);
   }, []);
 
-  // Hydrate browser-only preferences & deep-link pathname after mount to prevent SSR hydration mismatch
+  // Hydrate browser-only preferences, cached user profile & deep-link pathname after mount for instant first paint
   useEffect(() => {
     captureAffiliateRefFromUrl();
     try {
       const savedTheme = localStorage.getItem('yuyu_theme');
       if (savedTheme === 'dark' || savedTheme === 'light') {
         setTheme(savedTheme);
+      }
+      const cachedUserRaw = localStorage.getItem('yuyu_shop_cached_user');
+      const sessionId =
+        localStorage.getItem('yuyu_shop_session_id') ||
+        localStorage.getItem('ruslan_shop_session_id');
+      if (cachedUserRaw && sessionId) {
+        const parsedUser = JSON.parse(cachedUserRaw);
+        if (
+          parsedUser &&
+          typeof parsedUser === 'object' &&
+          (parsedUser.telegramId === sessionId || parsedUser.phoneNumber === sessionId)
+        ) {
+          setCurrentUser(parsedUser);
+          setIsInitialLoaded(true);
+        }
       }
     } catch {}
     setThemeHydrated(true);
@@ -396,8 +424,17 @@ const App: React.FC = () => {
 
   const fetchData = async (activeUserId?: string) => {
     try {
-      const data = await safeFetchJSON('/api/data');
-      if (data && Array.isArray(data.products)) {
+      const [productsResult, dataResult] = await Promise.all([
+        safeFetchJSON('/api/products', undefined, 2).catch(() => null),
+        safeFetchJSON('/api/data')
+      ]);
+
+      if (productsResult && Array.isArray(productsResult.products) && productsResult.products.length > 0) {
+        setAllProducts(productsResult.products);
+      }
+
+      const data = dataResult;
+      if (data && Array.isArray(data.products) && data.products.length > 0) {
         setAllProducts(data.products);
       }
 
@@ -424,11 +461,18 @@ const App: React.FC = () => {
           );
           if (foundUser) {
             setCurrentUser(foundUser);
+            try {
+              localStorage.setItem('yuyu_shop_cached_user', JSON.stringify(foundUser));
+            } catch {}
           }
         }
       }
       if (data && Array.isArray(data.orders)) setOrders(data.orders);
       if (data && Array.isArray(data.banners)) setBanners(data.banners);
+      if (data && Array.isArray(data.categories)) setDbCategories(data.categories);
+      if (data && data.storeConfig && typeof data.storeConfig === 'object') {
+        setStoreConfig(data.storeConfig);
+      }
       if (data && Array.isArray(data.productVideos)) setProductVideos(data.productVideos);
       if (data && Array.isArray(data.customRequests)) setCustomRequests(data.customRequests);
       if (data && Array.isArray(data.promoCodes)) setPromoCodes(data.promoCodes);
@@ -441,32 +485,26 @@ const App: React.FC = () => {
         setCart(data.carts[sessionId]);
       }
       if (readStoredAdminDeviceToken()) {
-        safeFetchJSON('/api/admin/seller-payouts', undefined, 0)
-          .then((payoutRes) => {
-            if (typeof payoutRes?.summary?.actionNeededCount === 'number') {
-              setPendingSellerPayoutActionsCount(payoutRes.summary.actionNeededCount);
-            }
-          })
-          .catch(() => {});
-        safeFetchJSON('/api/admin/resale', undefined, 0)
-          .then((resaleRes) => {
-            if (Array.isArray(resaleRes?.listings)) {
-              const count = resaleRes.listings.filter(
-                (l: any) => l.status === 'pending_moderation' || l.status === 'reserved'
-              ).length;
-              setPendingResaleCount(count);
-            }
-          })
-          .catch(() => {});
-        safeFetchJSON('/api/admin/affiliates', undefined, 0)
-          .then((affRes) => {
-            if (Array.isArray(affRes?.payouts)) {
-              setPendingAffiliatePayoutsCount(
-                affRes.payouts.filter((p: any) => p.status === 'pending').length
-              );
-            }
-          })
-          .catch(() => {});
+        Promise.all([
+          safeFetchJSON('/api/admin/seller-payouts', undefined, 0).catch(() => null),
+          safeFetchJSON('/api/admin/resale', undefined, 0).catch(() => null),
+          safeFetchJSON('/api/admin/affiliates', undefined, 0).catch(() => null)
+        ]).then(([payoutRes, resaleRes, affRes]) => {
+          if (typeof payoutRes?.summary?.actionNeededCount === 'number') {
+            setPendingSellerPayoutActionsCount(payoutRes.summary.actionNeededCount);
+          }
+          if (Array.isArray(resaleRes?.listings)) {
+            const count = resaleRes.listings.filter(
+              (l: any) => l.status === 'pending_moderation' || l.status === 'reserved'
+            ).length;
+            setPendingResaleCount(count);
+          }
+          if (Array.isArray(affRes?.payouts)) {
+            setPendingAffiliatePayoutsCount(
+              affRes.payouts.filter((p: any) => p.status === 'pending').length
+            );
+          }
+        });
       }
     } catch (e: any) {
       console.warn('MongoDB fetch retry exhausted:', e?.message);
@@ -1072,15 +1110,23 @@ const App: React.FC = () => {
       safeFetchJSON={safeFetchJSON}
       notify={notify}
     >
-    <div className="min-h-screen flex flex-col bg-transparent text-slate-900 dark:text-slate-100 pb-20 md:pb-0">
+    <div className="min-h-screen flex flex-col overflow-x-hidden bg-transparent text-slate-900 dark:text-slate-100 pb-24 md:pb-8">
       <DesktopHeader
         currentView={currentView}
         currentUser={currentUser}
         cartCount={cart.length}
         onNavigate={navigate}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onOpenCartDrawer={() => {
+          playClickSound();
+          setIsCartDrawerOpen(true);
+        }}
       />
 
-      <main className="flex-1 w-full max-w-[1360px] mx-auto px-5 sm:px-6 lg:px-10 py-8 lg:py-10">
+      <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10 py-4 sm:py-6 lg:py-10">
         <AnimatePresence mode="wait">
           <motion.div
             key={currentView}
@@ -1095,6 +1141,8 @@ const App: React.FC = () => {
             products={allProducts}
             cart={cart}
             banners={banners}
+            dbCategories={dbCategories}
+            heroImageUrl={storeConfig?.heroImageUrl}
             onProductClick={(p) => {
               playClickSound();
               setSelectedProduct(p);
@@ -1106,6 +1154,7 @@ const App: React.FC = () => {
             isAdmin={currentUser.isAdmin}
             currentUser={currentUser}
             onOpenVipModal={() => setIsVipModalOpen(true)}
+            isLoadingProducts={!isInitialLoaded && allProducts.length === 0}
           />
         )}
 
@@ -1118,6 +1167,8 @@ const App: React.FC = () => {
             onNavigate={navigate}
             videoCount={productVideos.length}
             pricedCustomRequestsCount={myPricedCustomRequestsCount}
+            isLoadingProducts={!isInitialLoaded && allProducts.length === 0}
+            dbCategories={dbCategories}
             onProductClick={(p) => {
               playClickSound();
               setSelectedProduct(p);
@@ -1326,6 +1377,7 @@ const App: React.FC = () => {
             selectedColorImage={pendingOrderData.selectedColorImage}
             promoCodes={promoCodes}
             currentUser={currentUser}
+            storeConfig={storeConfig}
             onConfirm={(r, addr, finalPrice, usedPromo, cashbackUsed) => {
               playClickSound();
               processPayment(r, addr, finalPrice, usedPromo, cashbackUsed);
@@ -1742,6 +1794,33 @@ const App: React.FC = () => {
         }}
         notify={notify}
         safeFetchJSON={safeFetchJSON}
+      />
+      <CartDrawer
+        isOpen={isCartDrawerOpen}
+        onClose={() => setIsCartDrawerOpen(false)}
+        cart={cart}
+        currentUser={currentUser}
+        onRemove={removeFromCart}
+        onCheckout={(item) => {
+          playClickSound();
+          setPendingOrderData({
+            product: item.product,
+            size: item.selectedSize || item.size,
+            selectedSize: item.selectedSize || item.size,
+            selectedColor: item.selectedColor,
+            selectedColorImage: item.selectedColorImage,
+            quantity: item.quantity || 1,
+            cartItemId: item.id
+          });
+          navigate('payment');
+        }}
+        onOpenFullCart={() => navigate('cart')}
+        onProductClick={(p) => {
+          playClickSound();
+          setSelectedProduct(p);
+          navigate('detail');
+        }}
+        playSound={playClickSound}
       />
       <SmartPwaManager currentUser={currentUser} notify={notify} />
       <ToastStack notifications={notifications} />

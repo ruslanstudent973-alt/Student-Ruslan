@@ -4,7 +4,8 @@ import {
   MessageCircle, PlusCircle, Grid, ClipboardList, Image as ImageIcon, Handshake,
   BarChart3, Copy, Check, Search, Trash2, Plus, UploadCloud, X, Send, Loader2,
   MapPin, Video, Play, Zap, Lock, UserPlus, Calendar, Sun, Moon, Star, ShieldCheck, ShieldAlert,
-  Clock, CheckCircle2, Volume2, VolumeX, Crown, Gavel, Wallet, TrendingUp, XCircle, Truck, Scale, AlertCircle
+  Clock, CheckCircle2, Volume2, VolumeX, Crown, Gavel, Wallet, TrendingUp, XCircle, Truck, Scale, AlertCircle,
+  Sparkles, Tag, RefreshCw, Cpu
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell
@@ -32,7 +33,8 @@ import {
   readStoredAdminDeviceToken
 } from '../utils/authHelpers';
 import { StaggerGrid, StaggerItem, GlassReveal } from './GlassMotionPrimitives';
-import { uploadMediaSmart, readFileAsDataUrl } from '../utils/r2MediaUpload';
+import { uploadMediaSmart, readFileAsDataUrl, prepareCompactImageForAi } from '../utils/r2MediaUpload';
+import { generateLocalProductCopy } from '../lib/localCopyGenerator';
 
 const PageHeader: React.FC<{
   title: string;
@@ -1606,14 +1608,15 @@ export const AdminAddProductView: React.FC<{
     isOriginal: productToEdit?.isOriginal || false,
     isCheapPrice: productToEdit?.isCheapPrice || false,
     isFlashSale: productToEdit?.isFlashSale || false,
-    flashSaleHours: '24',
-    weight: productToEdit?.weight?.toString() || ''
+    flashSaleHours: '24'
   });
   type MediaDraftItem = {
+    id: string;
     previewUrl: string;
     url?: string;
     file?: File;
     isBlobPreview?: boolean;
+    uploading?: boolean;
   };
   type ColorVariantDraftItem = {
     id: string;
@@ -1625,10 +1628,18 @@ export const AdminAddProductView: React.FC<{
   };
 
   const [imageItems, setImageItems] = useState<MediaDraftItem[]>(() =>
-    (productToEdit?.images || []).map((url) => ({ previewUrl: url, url }))
+    (productToEdit?.images || []).map((url, idx) => ({
+      id: `img-init-${idx}-${Date.now()}`,
+      previewUrl: url,
+      url
+    }))
   );
   const [videoItems, setVideoItems] = useState<MediaDraftItem[]>(() =>
-    (productToEdit?.videos || []).map((url) => ({ previewUrl: url, url }))
+    (productToEdit?.videos || []).map((url, idx) => ({
+      id: `vid-init-${idx}-${Date.now()}`,
+      previewUrl: url,
+      url
+    }))
   );
   const [colorVariantItems, setColorVariantItems] = useState<ColorVariantDraftItem[]>(() =>
     (productToEdit?.colorVariants || []).map((cv, idx) => ({
@@ -1638,8 +1649,36 @@ export const AdminAddProductView: React.FC<{
       url: cv.imageUrl || ''
     }))
   );
+
+  const [tags, setTags] = useState<string[]>(() =>
+    Array.isArray(productToEdit?.tags) ? productToEdit.tags : []
+  );
+  const [tagInput, setTagInput] = useState('');
+
+  // Minimal-AI Name & Description Generator state (never touches colors or weight)
+  const [zeroAiMode, setZeroAiMode] = useState<boolean>(false);
+  const [keywordHint, setKeywordHint] = useState<string>('');
+  const [isAnalyzingImage, setIsAnalyzingImage] = useState(false);
+  const [analyzingImageId, setAnalyzingImageId] = useState<string | null>(null);
+  const [copySource, setCopySource] = useState<null | 'ai' | 'code'>(null);
+  const [copyFromCache, setCopyFromCache] = useState(false);
+  const [aiCooldownSec, setAiCooldownSec] = useState(0);
+  const [aiBannerNotice, setAiBannerNotice] = useState<{
+    tone: 'success' | 'warning' | 'info';
+    text: string;
+  } | null>(null);
+  const [aiAnalysisError, setAiAnalysisError] = useState<string | null>(null);
   const [aiGenerating, setAiGenerating] = useState(false);
   const [savingStatus, setSavingStatus] = useState<'' | 'uploading' | 'saving'>('');
+
+  // Cooldown timer for AI button (5s rate-limit & accidental double-click protection)
+  useEffect(() => {
+    if (aiCooldownSec <= 0) return;
+    const timer = setInterval(() => {
+      setAiCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [aiCooldownSec]);
 
   useEffect(() => {
     return () => {
@@ -1825,11 +1864,7 @@ export const AdminAddProductView: React.FC<{
         sizes:
           !prev.sizes.trim() || prev.sizes.trim() === 'S, M, L, XL'
             ? (res.suggestedSizes || prev.sizes)
-            : prev.sizes,
-        weight:
-          !prev.weight.trim() || prev.weight.trim() === '0.5'
-            ? (res.suggestedWeightKg || prev.weight)
-            : prev.weight
+            : prev.sizes
       }));
       notify("AI mahsulot tavsifi va takliflarini tayyorladi!", 'success');
     } catch (err: any) {
@@ -1842,19 +1877,231 @@ export const AdminAddProductView: React.FC<{
     }
   };
 
+  // Zero-AI Local Template Fill (0 tokens, <1ms — fills ONLY name, description, category, tags)
+  const applyLocalTemplateFallback = (noticeText: string, tone: 'info' | 'warning' = 'info') => {
+    const local = generateLocalProductCopy({
+      category: form.category,
+      keyword: keywordHint.trim() || form.name.trim(),
+      sizes: parsedSizeList
+    });
+
+    setForm((prev) => ({
+      ...prev,
+      name: local.name,
+      desc: local.description,
+      category: prev.category.trim() ? prev.category : local.category
+    }));
+    if (local.tags.length > 0) {
+      setTags((prev) => Array.from(new Set([...prev, ...local.tags])).slice(0, 15));
+    }
+    setCopySource('code');
+    setCopyFromCache(false);
+    setAiAnalysisError(null);
+    setAiBannerNotice({ tone, text: noticeText });
+  };
+
+  // Single Quota-Safe Copy Generator: Local Mode (0 AI) OR Ultra-Light 1-Image 384px WebP AI Call (ONLY Name & Description)
+  const handleGenerateSmartCopy = async (forceRefresh = false) => {
+    playSound();
+    setAiAnalysisError(null);
+
+    if (zeroAiMode) {
+      applyLocalTemplateFallback("Tezkor rejim (AI siz) — mahsulot nomi va tavsifi kod orqali tez to'ldirildi!", 'info');
+      notify("Kod orqali tez to'ldirildi (0 AI token)", 'success');
+      return;
+    }
+
+    if (aiCooldownSec > 0 && !forceRefresh) {
+      notify(`Iltimos, ${aiCooldownSec} soniya kuting (limitni tejash)`, 'info');
+      return;
+    }
+
+    const primaryImg = imageItems[0];
+    if (!primaryImg) {
+      const msg = "Avval kamida 1 ta mahsulot rasmini yuklang (yoki 'Tezkor rejim (AI siz)' ni yoqing)";
+      setAiAnalysisError(msg);
+      notify(msg, 'error');
+      return;
+    }
+
+    setIsAnalyzingImage(true);
+    setAnalyzingImageId(primaryImg.id);
+
+    try {
+      // Resize ONLY 1 primary image client-side to 384x384 WebP/JPEG (quality 0.55)
+      const sourceForCanvas = primaryImg.file || primaryImg.previewUrl || primaryImg.url;
+      if (!sourceForCanvas) {
+        throw new Error("Rasm topilmadi");
+      }
+      const { dataUrl: compactDataUrl, hash: imageHash } = await prepareCompactImageForAi(
+        sourceForCanvas,
+        384,
+        0.55
+      );
+
+      const cacheKey = `yuyu_ai_text_v2:${imageHash}:${form.category.trim().toLowerCase()}:${keywordHint.trim().toLowerCase()}`;
+
+      // Check client-side sessionStorage cache first (0 API requests for repeated clicks)
+      if (!forceRefresh && typeof window !== 'undefined') {
+        try {
+          const cachedRaw = window.sessionStorage.getItem(cacheKey);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw);
+            if (cached?.name && cached?.description) {
+              setForm((prev) => ({
+                ...prev,
+                name: cached.name,
+                desc: cached.description,
+                category: prev.category.trim() ? prev.category : (cached.category || prev.category)
+              }));
+              setCopySource('ai');
+              setCopyFromCache(true);
+              setAiBannerNotice({
+                tone: 'success',
+                text: "Keshdan bir zumda yuklandi (0 AI token sarflandi)!"
+              });
+              notify("Oldingi AI natijasi keshdan yuklandi!", 'success');
+              return;
+            }
+          }
+        } catch {
+          // Ignore storage read issues
+        }
+      }
+
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      };
+      const adminToken = readStoredAdminDeviceToken();
+      if (adminToken) {
+        headers['x-admin-device-token'] = adminToken;
+      }
+
+      const res = await fetch('/api/admin/generate-text', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          imageDataUrl: compactDataUrl,
+          imageHash,
+          categoryHint: form.category.trim() || undefined,
+          keyword: keywordHint.trim() || undefined,
+          skipCache: forceRefresh
+        })
+      });
+
+      // Start 5-second cooldown to prevent accidental double-clicks
+      setAiCooldownSec(5);
+
+      const data = await res.json().catch(() => ({}));
+
+      // Automatic Zero-AI Fallback when free quota runs out (HTTP 429) or API fails
+      if (!res.ok || !data?.name) {
+        const isQuota = res.status === 429 || Boolean(data?.quotaExceeded);
+        const fallbackMsg = isQuota
+          ? "AI limiti tugadi — kod orqali tez to'ldirildi"
+          : "AI javob bermadi — kod orqali tez to'ldirildi";
+        applyLocalTemplateFallback(fallbackMsg, 'warning');
+        notify(fallbackMsg, 'info');
+        return;
+      }
+
+      setForm((prev) => ({
+        ...prev,
+        name: data.name,
+        desc: data.description,
+        category: prev.category.trim() ? prev.category : (data.category || prev.category)
+      }));
+
+      // Persist in sessionStorage so clicking again never hits the API
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.setItem(
+            cacheKey,
+            JSON.stringify({
+              name: data.name,
+              description: data.description,
+              category: data.category || ''
+            })
+          );
+        } catch {
+          // Ignore quota exceeded on sessionStorage
+        }
+      }
+
+      setCopySource('ai');
+      setCopyFromCache(Boolean(data.cached));
+      setAiBannerNotice({
+        tone: 'success',
+        text: data.cached
+          ? "AI natijasi server keshidan yuklandi (0 qo'shimcha token)!"
+          : "AI nom va tavsifni muvaffaqiyatli to'ldirdi! (Iltimos, tekshirib oling)"
+      });
+      notify("AI nom va tavsifni muvaffaqiyatli yozdi!", 'success');
+    } catch {
+      applyLocalTemplateFallback("AI limiti tugadi — kod orqali tez to'ldirildi", 'warning');
+      notify("AI limiti tugadi — kod orqali tez to'ldirildi", 'info');
+    } finally {
+      setIsAnalyzingImage(false);
+      setAnalyzingImageId(null);
+    }
+  };
+
+  const addTagsFromInput = (raw: string) => {
+    const parts = raw
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.length >= 2);
+    if (parts.length === 0) return;
+    playSound();
+    setTags((prev) => Array.from(new Set([...prev, ...parts])).slice(0, 25));
+    setTagInput('');
+  };
+
+  const removeTag = (tagToRemove: string) => {
+    playSound();
+    setTags((prev) => prev.filter((t) => t !== tagToRemove));
+  };
+
   const handleMedia = (e: React.ChangeEvent<HTMLInputElement>, type: 'img' | 'vid') => {
     playSound();
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
-    const newDrafts: MediaDraftItem[] = files.map((file) => ({
+    const newDrafts: MediaDraftItem[] = files.map((file, idx) => ({
+      id: `${type}-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
       previewUrl: URL.createObjectURL(file),
       file,
-      isBlobPreview: true
+      isBlobPreview: true,
+      uploading: type === 'img'
     }));
 
     if (type === 'img') {
       setImageItems((prev) => [...prev, ...newDrafts]);
+
+      // Upload product photos cleanly to Cloudflare R2 in the background
+      newDrafts.forEach((draft) => {
+        if (!draft.file) return;
+        const localFile = draft.file;
+
+        uploadSingleFileToApi(localFile, 'img')
+          .then((uploadedUrl) => {
+            setImageItems((prev) =>
+              prev.map((item) =>
+                item.id === draft.id
+                  ? { ...item, url: uploadedUrl, uploading: false }
+                  : item
+              )
+            );
+          })
+          .catch(() => {
+            setImageItems((prev) =>
+              prev.map((item) =>
+                item.id === draft.id ? { ...item, uploading: false } : item
+              )
+            );
+          });
+      });
     } else {
       setVideoItems((prev) => [...prev, ...newDrafts]);
     }
@@ -1880,6 +2127,10 @@ export const AdminAddProductView: React.FC<{
 
   const handleSave = async () => {
     if (savingStatus) return;
+    if (isAnalyzingImage) {
+      notify("AI rasmni tahlil qilmoqda, iltimos bir necha soniya kuting", 'info');
+      return;
+    }
     playSound();
 
     const activeColorRows = colorVariantItems.filter(
@@ -1896,8 +2147,13 @@ export const AdminAddProductView: React.FC<{
       }
     }
 
-    if (!form.name.trim() || !form.price || (imageItems.length === 0 && activeColorRows.length === 0)) {
-      notify("Iltimos, nomi, narxi va kamida bitta rasm (yoki rang rasmi) kiriting", 'error');
+    if (form.name.trim().length < 2) {
+      notify("Mahsulot nomi kamida 2 ta belgidan iborat bo'lishi kerak", 'error');
+      return;
+    }
+
+    if (!form.price || (imageItems.length === 0 && activeColorRows.length === 0)) {
+      notify("Iltimos, narxi va kamida bitta rasm (yoki rang rasmi) kiriting", 'error');
       return;
     }
 
@@ -1906,6 +2162,12 @@ export const AdminAddProductView: React.FC<{
       notify("Mahsulot narxi to'g'ri musbat son bo'lishi kerak", 'error');
       return;
     }
+
+    const pendingTagExtra = tagInput
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.length >= 2);
+    const finalTags = Array.from(new Set([...tags, ...pendingTagExtra])).slice(0, 25);
 
     try {
       const hasPendingUploads =
@@ -1968,6 +2230,7 @@ export const AdminAddProductView: React.FC<{
         images: finalImages,
         videos: finalVideos.length > 0 ? finalVideos : undefined,
         colorVariants: finalColorVariants,
+        tags: finalTags,
         sizes: parsedSizeList.length > 0 ? parsedSizeList : ['Standard'],
         rating: productToEdit?.rating || 5,
         salesCount: productToEdit?.salesCount || 0,
@@ -1982,8 +2245,7 @@ export const AdminAddProductView: React.FC<{
         isFlashSale: form.isFlashSale,
         flashSaleEnd: form.isFlashSale
           ? Date.now() + parseInt(form.flashSaleHours || '24', 10) * 3600000
-          : undefined,
-        weight: form.weight ? parseFloat(form.weight) || undefined : undefined
+          : undefined
       };
 
       // 2-qadam: Olingan R2 media URL'lari bilan mahsulotni /api/products ga saqlash
@@ -2036,13 +2298,120 @@ export const AdminAddProductView: React.FC<{
         }
       />
 
+      <AnimatePresence>
+        {aiBannerNotice && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className={`p-3.5 sm:p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${
+              aiBannerNotice.tone === 'warning'
+                ? 'bg-amber-50/90 dark:bg-amber-950/45 border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200'
+                : aiBannerNotice.tone === 'info'
+                ? 'bg-blue-50/90 dark:bg-blue-950/45 border-blue-200 dark:border-blue-800/70 text-blue-900 dark:text-blue-200'
+                : 'bg-emerald-50/90 dark:bg-emerald-950/45 border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-200'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm font-medium">
+              {aiBannerNotice.tone === 'warning' ? (
+                <Cpu size={18} className="text-amber-600 dark:text-amber-400 shrink-0" />
+              ) : (
+                <CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+              )}
+              <span>{aiBannerNotice.text}</span>
+              {copySource && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold uppercase ${
+                    copySource === 'ai'
+                      ? 'bg-[#0F294A] text-white dark:bg-blue-600'
+                      : 'bg-emerald-600 text-white'
+                  }`}
+                >
+                  {copySource === 'ai' ? <Sparkles size={10} /> : <Cpu size={10} />}
+                  <span>{copySource === 'ai' ? (copyFromCache ? 'AI · Kesh' : 'AI') : 'Kod'}</span>
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isAnalyzingImage || (!zeroAiMode && aiCooldownSec > 0)}
+                onClick={() => handleGenerateSmartCopy(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+              >
+                <RefreshCw size={12} className={isAnalyzingImage ? 'animate-spin' : ''} />
+                <span>{aiCooldownSec > 0 && !zeroAiMode ? `${aiCooldownSec}s` : 'Qayta yaratish'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAiBannerNotice(null)}
+                aria-label="Xabarni yopish"
+                className="p-1.5 rounded-lg opacity-70 hover:opacity-100 transition-opacity"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {aiAnalysisError && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            className="p-3.5 sm:p-4 rounded-2xl bg-red-50/90 dark:bg-red-950/45 border border-red-200 dark:border-red-900/70 text-red-700 dark:text-red-300 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm font-medium">
+              <AlertCircle size={18} className="shrink-0" />
+              <span>{aiAnalysisError}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  applyLocalTemplateFallback("Kod orqali tez to'ldirildi (0 AI token)", 'info')
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors"
+              >
+                <Cpu size={12} />
+                <span>Kod orqali to&apos;ldirish</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAiAnalysisError(null)}
+                aria-label="Xatolikni yopish"
+                className="p-1.5 rounded-lg text-red-600/70 dark:text-red-300/70 hover:bg-red-100 dark:hover:bg-red-900/50 transition-colors"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        <div className="lg:col-span-7 yuyu-glass p-7 rounded-3xl space-y-5">
+        <div className="lg:col-span-7 yuyu-glass p-5 sm:p-7 rounded-3xl space-y-5">
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Mahsulot nomi</label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Mahsulot nomi</label>
+              {copySource && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-mono font-bold ${
+                    copySource === 'ai'
+                      ? 'bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-[#1D4ED8] dark:text-blue-300'
+                      : 'bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                  }`}
+                >
+                  {copySource === 'ai' ? <Sparkles size={10} /> : <Cpu size={10} />}
+                  <span>{copySource === 'ai' ? (copyFromCache ? 'AI · Kesh' : 'AI') : 'Kod'}</span>
+                </span>
+              )}
+            </div>
             <input
               className="w-full px-4 py-3 yuyu-glass-input rounded-xl text-sm outline-none focus:border-[#0F294A]"
-              placeholder="Masalan: Wireless Headphones Pro"
+              placeholder="Masalan: Zamonaviy erkaklar charm kurtkasi"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
@@ -2094,26 +2463,14 @@ export const AdminAddProductView: React.FC<{
             </label>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Kategoriya</label>
-              <input
-                className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:border-[#0F294A]"
-                value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value })}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Vazni (kg — ixtiyoriy)</label>
-              <input
-                type="number"
-                step="0.05"
-                placeholder="Masalan: 0.5"
-                className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono outline-none focus:border-[#0F294A]"
-                value={form.weight}
-                onChange={(e) => setForm({ ...form, weight: e.target.value })}
-              />
-            </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Kategoriya</label>
+            <input
+              className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:border-[#0F294A]"
+              placeholder="Masalan: Kiyim, Oyoq kiyim, Sumka..."
+              value={form.category}
+              onChange={(e) => setForm({ ...form, category: e.target.value })}
+            />
           </div>
 
           {/* 1688 / Pinduoduo Style Razmerlar Block */}
@@ -2319,10 +2676,65 @@ export const AdminAddProductView: React.FC<{
             <textarea
               rows={4}
               className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm outline-none resize-none focus:border-[#0F294A]"
-              placeholder="Mahsulot tavsifini kiriting yoki yuqoridagi AI tugmasi bilan avtomatik yarating..."
+              placeholder="Mahsulot tavsifini kiriting yoki rasm yuklab AI orqali avtomatik yarating..."
               value={form.desc}
               onChange={(e) => setForm({ ...form, desc: e.target.value })}
             />
+          </div>
+
+          {/* Search Tags Block */}
+          <div className="space-y-2.5 p-4 rounded-2xl yuyu-glass-subtle border border-slate-200/75 dark:border-slate-800">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center gap-1.5">
+                <Tag size={14} className="text-[#2563EB]" />
+                <span>Qidiruv teglari (Kalit so&apos;zlar)</span>
+              </label>
+              <span className="text-[11px] font-mono text-slate-400">
+                {tags.length} ta teg
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={tagInput}
+                onChange={(e) => setTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ',') {
+                    e.preventDefault();
+                    addTagsFromInput(tagInput);
+                  }
+                }}
+                placeholder="Teg yozib Enter bosing (masalan: kurtka, charm, qishki)"
+                className="flex-1 min-w-0 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-[#2563EB]"
+              />
+              <button
+                type="button"
+                onClick={() => addTagsFromInput(tagInput)}
+                className="px-3 py-2 rounded-xl bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold shrink-0 transition-colors"
+              >
+                Qo&apos;shish
+              </button>
+            </div>
+            {tags.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {tags.map((tg) => (
+                  <span
+                    key={tg}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-800/70 text-xs font-medium text-[#1D4ED8] dark:text-blue-300"
+                  >
+                    <span>#{tg}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeTag(tg)}
+                      className="text-blue-400 hover:text-red-500 transition-colors"
+                      aria-label={`${tg} tegini o'chirish`}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-6 pt-2">
@@ -2368,28 +2780,188 @@ export const AdminAddProductView: React.FC<{
           )}
         </div>
 
-        <div className="lg:col-span-5 yuyu-glass-strong p-7 rounded-3xl space-y-6">
-          <div className="space-y-3">
-            <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">Mahsulot rasmlari</p>
-            <div className="flex flex-wrap gap-3">
-              <label className="w-24 h-24 border-2 border-dashed border-slate-300/80 dark:border-slate-700 rounded-2xl flex flex-col items-center justify-center text-slate-400 cursor-pointer hover:bg-white/70 dark:hover:bg-slate-800/60 transition-colors">
-                <ImageIcon size={22} />
-                <span className="text-[11px] mt-1">Yuklash</span>
-                <input type="file" className="hidden" accept="image/*" multiple onChange={(e) => handleMedia(e, 'img')} />
-              </label>
-              {imageItems.map((img, i) => (
-                <div key={i} className="w-24 h-24 rounded-xl relative border border-slate-200 dark:border-slate-700 overflow-hidden">
-                  <img src={img.previewUrl} alt="Yuklangan rasm" className="w-full h-full object-cover" />
-                  <button
-                    type="button"
-                    disabled={Boolean(savingStatus)}
-                    onClick={() => removeMedia(i, 'img')}
-                    className="absolute top-1 right-1 p-1 bg-slate-900/80 text-white rounded-full disabled:opacity-50"
-                  >
-                    <X size={12} />
-                  </button>
+        <div className="lg:col-span-5 yuyu-glass-strong p-5 sm:p-7 rounded-3xl space-y-6">
+          {/* Code-First, Minimal-AI Control Bar */}
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-blue-50/90 via-white/85 to-emerald-50/70 dark:from-blue-950/50 dark:via-slate-900/85 dark:to-emerald-950/35 border border-blue-200/80 dark:border-blue-800/60 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <span
+                  className={`w-8 h-8 rounded-xl text-white flex items-center justify-center shrink-0 mt-0.5 shadow-sm transition-colors ${
+                    zeroAiMode
+                      ? 'bg-emerald-600'
+                      : 'bg-[#0F294A] dark:bg-blue-600'
+                  }`}
+                >
+                  {zeroAiMode ? <Cpu size={15} /> : <Sparkles size={15} />}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                      Tezkor rejim (AI siz)
+                    </p>
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 text-[9px] font-mono font-bold">
+                      {zeroAiMode ? '0 TOKEN' : 'TEJAMKOR AI'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                    {zeroAiMode
+                      ? "Faqat mahsulot nomi va tavsifi lokal kod orqali (0 AI limiti) yaratiladi"
+                      : "Faqat mahsulot nomi va tavsifi 1 ta 384px rasm orqali yoziladi"}
+                  </p>
                 </div>
-              ))}
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={zeroAiMode}
+                aria-label="Tezkor rejim (AI siz)"
+                onClick={() => {
+                  playSound();
+                  setZeroAiMode((v) => !v);
+                }}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus:outline-none ${
+                  zeroAiMode ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                    zeroAiMode ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <input
+              type="text"
+              value={keywordHint}
+              onChange={(e) => setKeywordHint(e.target.value)}
+              placeholder="Ixtiyoriy kalit so'z (masalan: charm kurtka, krossovka)"
+              className="w-full px-3 py-2 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-[#2563EB]"
+            />
+
+            <button
+              type="button"
+              disabled={
+                isAnalyzingImage ||
+                Boolean(savingStatus) ||
+                (!zeroAiMode && (imageItems.length === 0 || aiCooldownSec > 0))
+              }
+              onClick={() => handleGenerateSmartCopy(false)}
+              className={`w-full min-h-[42px] px-3.5 py-2.5 rounded-xl text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-55 shadow-sm ${
+                zeroAiMode
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 dark:hover:bg-blue-500'
+              }`}
+            >
+              {isAnalyzingImage ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" />
+                  <span>Tahlil qilinmoqda...</span>
+                </>
+              ) : zeroAiMode ? (
+                <>
+                  <Cpu size={14} />
+                  <span>Kod orqali tez to&apos;ldirish (0 AI)</span>
+                </>
+              ) : aiCooldownSec > 0 ? (
+                <>
+                  <Clock size={14} />
+                  <span>Qayta bosish: {aiCooldownSec}s</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles size={14} />
+                  <span>AI bilan nom va tavsif yozish</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                Mahsulot rasmlari ({imageItems.length})
+              </p>
+              {isAnalyzingImage && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#2563EB] dark:text-blue-400">
+                  <Loader2 size={12} className="animate-spin" />
+                  <span>Tahlil qilinmoqda...</span>
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <label className="w-24 h-24 sm:w-28 sm:h-28 border-2 border-dashed border-slate-300/80 dark:border-slate-700 rounded-2xl flex flex-col items-center justify-center text-slate-400 cursor-pointer hover:bg-white/70 dark:hover:bg-slate-800/60 hover:border-[#2563EB] transition-colors">
+                <ImageIcon size={22} />
+                <span className="text-[11px] mt-1 font-medium">Yuklash</span>
+                <input
+                  type="file"
+                  className="hidden"
+                  accept="image/*"
+                  multiple
+                  disabled={Boolean(savingStatus)}
+                  onChange={(e) => handleMedia(e, 'img')}
+                />
+              </label>
+              {imageItems.map((img, realIndex) => {
+                  const isScanningThis =
+                    isAnalyzingImage &&
+                    (analyzingImageId ? analyzingImageId === img.id : realIndex === 0);
+                  return (
+                    <div
+                      key={img.id}
+                      className={`w-24 h-24 sm:w-28 sm:h-28 rounded-2xl relative border overflow-hidden transition-colors ${
+                        isScanningThis
+                          ? 'border-[#2563EB] ring-2 ring-blue-500/40'
+                          : 'border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      <img
+                        src={img.previewUrl}
+                        alt={`Mahsulot rasmi #${realIndex + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+
+                      {/* Scanning Pulse Loading Overlay (only on 1 primary image during AI text generation) */}
+                      {isScanningThis && (
+                        <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[1.5px] flex flex-col items-center justify-center gap-1.5 p-2 text-center overflow-hidden">
+                          <motion.div
+                            aria-hidden="true"
+                            initial={{ y: -48 }}
+                            animate={{ y: 56 }}
+                            transition={{
+                              repeat: Infinity,
+                              repeatType: 'reverse',
+                              duration: 1.15,
+                              ease: 'easeInOut'
+                            }}
+                            className="pointer-events-none absolute inset-x-0 h-1 bg-gradient-to-r from-transparent via-cyan-300 to-transparent shadow-[0_0_14px_rgba(34,211,238,0.95)]"
+                          />
+                          <Sparkles size={15} className="text-cyan-300 animate-pulse relative z-10" />
+                          <span className="text-[10px] font-semibold text-white leading-tight relative z-10">
+                            Tahlil qilinmoqda...
+                          </span>
+                        </div>
+                      )}
+
+                      {!isScanningThis && img.uploading && (
+                        <div className="absolute inset-x-1 bottom-1 px-1.5 py-0.5 rounded-lg bg-slate-950/75 text-white text-[9px] font-medium flex items-center justify-center gap-1">
+                          <Loader2 size={9} className="animate-spin" />
+                          <span>Yuklanmoqda</span>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={Boolean(savingStatus) || isScanningThis}
+                        onClick={() => removeMedia(realIndex, 'img')}
+                        aria-label="Rasmni o'chirish"
+                        className="absolute top-1.5 right-1.5 p-1 bg-slate-900/80 text-white rounded-full disabled:opacity-40 z-20"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  );
+                })}
             </div>
           </div>
 
@@ -2401,8 +2973,8 @@ export const AdminAddProductView: React.FC<{
                 <span className="text-[11px] mt-1">Video</span>
                 <input type="file" className="hidden" accept="video/*" onChange={(e) => handleMedia(e, 'vid')} />
               </label>
-              {videoItems.map((_, i) => (
-                <div key={i} className="w-24 h-24 rounded-xl bg-slate-900 flex items-center justify-center relative">
+              {videoItems.map((vid, i) => (
+                <div key={vid.id} className="w-24 h-24 rounded-xl bg-slate-900 flex items-center justify-center relative">
                   <Play size={20} className="text-white" />
                   <button
                     type="button"
@@ -2419,11 +2991,16 @@ export const AdminAddProductView: React.FC<{
 
           <button
             type="button"
-            disabled={Boolean(savingStatus)}
+            disabled={Boolean(savingStatus) || isAnalyzingImage}
             onClick={handleSave}
-            className="w-full py-3.5 bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 text-white font-semibold rounded-xl text-sm transition-colors disabled:opacity-60 inline-flex items-center justify-center gap-2"
+            className="w-full min-h-[46px] py-3.5 bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 text-white font-semibold rounded-xl text-sm transition-colors disabled:opacity-60 inline-flex items-center justify-center gap-2"
           >
-            {savingStatus ? (
+            {isAnalyzingImage ? (
+              <>
+                <Loader2 size={16} className="animate-spin" />
+                <span>Tahlil qilinmoqda...</span>
+              </>
+            ) : savingStatus ? (
               <>
                 <Loader2 size={16} className="animate-spin" />
                 <span>

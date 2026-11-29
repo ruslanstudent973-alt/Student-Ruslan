@@ -409,14 +409,15 @@ export const VipSubscribeModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md overflow-y-auto">
-      <div className="relative w-full max-w-2xl rounded-3xl bg-[#070B14]/95 border border-amber-400/45 shadow-[0_0_60px_rgba(245,158,11,0.2)] text-white p-6 sm:p-8 space-y-6 my-8">
+    <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-md overflow-y-auto">
+      <div className="relative w-full max-w-2xl rounded-t-2xl sm:rounded-3xl bg-[#070B14]/95 border-t sm:border border-amber-400/45 shadow-[0_0_60px_rgba(245,158,11,0.2)] text-white p-5 sm:p-8 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:pb-8 space-y-6 sm:my-8 max-h-[92dvh] overflow-y-auto">
+        <div className="w-10 h-1 rounded-full bg-white/20 mx-auto sm:hidden" />
         {/* Close */}
         <button
           type="button"
           onClick={onClose}
           aria-label="Yopish"
-          className="absolute top-5 right-5 p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 transition-colors"
+          className="absolute top-4 right-4 sm:top-5 sm:right-5 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 transition-colors"
         >
           <X size={18} />
         </button>

@@ -28,6 +28,7 @@ export interface Product {
   images: string[];
   videos?: string[];
   colorVariants?: ProductColorVariant[];
+  tags?: string[];
   sizes: string[];
   rating: number;
   salesCount: number;

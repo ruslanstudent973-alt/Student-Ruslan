@@ -90,12 +90,12 @@ export const CartRecommendationsSection: React.FC<CartRecommendationsSectionProp
   const categorySummary = cartCategories.slice(0, 3).join(', ');
 
   return (
-    <section className="pt-10 border-t border-slate-200/70 dark:border-slate-800/70 space-y-6">
+    <section className="pt-8 md:pt-10 border-t border-slate-200/70 dark:border-slate-800/70 space-y-4 md:space-y-6">
       <div className="space-y-1">
-        <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+        <h2 className="font-display text-xl md:text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
           Sizga mos kelishi mumkin
         </h2>
-        <p className="text-sm text-slate-500 dark:text-slate-400">
+        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
           {hasDirectMatch && categorySummary
             ? `Savatingizdagi ${categorySummary} toifalari asosida tanlangan tavsiyalar`
             : categorySummary
@@ -104,7 +104,7 @@ export const CartRecommendationsSection: React.FC<CartRecommendationsSectionProp
         </p>
       </div>
 
-      <StaggerGrid className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+      <StaggerGrid className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4 lg:gap-6">
         {recommended.map((product) => {
           const displayPrice = Math.round(product.pinduoduoPrice * MARKUP_RATE * CURRENCY_RATE);
           const displayOldPrice = product.oldPrice
@@ -126,93 +126,93 @@ export const CartRecommendationsSection: React.FC<CartRecommendationsSectionProp
                     onProductClick(product);
                   }
                 }}
-                className={`group cursor-pointer yuyu-glass rounded-3xl overflow-hidden flex flex-col ${
+                className={`group cursor-pointer yuyu-glass rounded-2xl md:rounded-3xl overflow-hidden flex flex-col h-full ${
                   product.isVipOnly
                     ? '!border-amber-400/70 dark:!border-amber-400/60'
                     : 'hover:border-blue-300/80 dark:hover:border-blue-500/50'
                 }`}
               >
-                <div className="aspect-[4/3] w-full bg-white/55 dark:bg-slate-800/50 p-5 flex items-center justify-center overflow-hidden relative">
+                <div className="aspect-square sm:aspect-[4/3] w-full bg-white/55 dark:bg-slate-800/50 p-3 sm:p-5 flex items-center justify-center overflow-hidden relative">
                   <SafeImage
                     src={product.images?.[0]}
                     alt={product.name}
                     fallbackLabel={product.name}
                     className="w-full h-full object-contain transition-transform duration-300 ease-out group-hover:scale-105"
                   />
-                {product.isVipOnly && (
-                  <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#070B14]/90 border border-amber-400/60 text-amber-300 text-[10px] font-mono font-bold">
-                    {isLocked ? <Lock size={10} /> : <Crown size={10} />}
-                    <span>Faqat VIP</span>
-                  </span>
-                )}
-              </div>
-
-              <div className="p-5 flex-1 flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span className="truncate">{product.category}</span>
-                    <span className="inline-flex items-center gap-1 shrink-0 font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                      <Star size={12} className="text-amber-500 fill-amber-500" />
-                      {product.rating}
+                  {product.isVipOnly && (
+                    <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#070B14]/90 border border-amber-400/60 text-amber-300 text-[10px] font-mono font-bold">
+                      {isLocked ? <Lock size={10} /> : <Crown size={10} />}
+                      <span>Faqat VIP</span>
                     </span>
-                  </div>
-                  <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white leading-snug line-clamp-2 group-hover:text-[#0F294A] dark:group-hover:text-blue-400 transition-colors">
-                    {product.name}
-                  </h3>
-                </div>
-
-                <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                  <div className="flex items-end justify-between gap-2">
-                    <div className="space-y-0.5 min-w-0">
-                      {displayOldPrice && (
-                        <p className="text-xs font-mono tabular-nums text-slate-400 line-through truncate">
-                          {displayOldPrice.toLocaleString()} so'm
-                        </p>
-                      )}
-                      <p className="font-mono tabular-nums text-sm sm:text-base font-bold text-[#0F294A] dark:text-blue-400 truncate">
-                        {displayPrice.toLocaleString()} so'm
-                      </p>
-                    </div>
-
-                    {isLocked ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenVipModal?.();
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#070B14] border border-amber-400/60 text-amber-300 text-xs font-semibold whitespace-nowrap shrink-0"
-                      >
-                        <Lock size={12} />
-                        <span>VIP</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        data-sound="cart"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onQuickAdd(product, defaultSize);
-                        }}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
-                      >
-                        <Plus size={13} />
-                        <span>Savatga</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {hasVipPrice && product.vipPrice && (
-                    <div className="inline-flex items-center justify-between gap-1 px-2 py-1 rounded-lg bg-[#070B14] border border-amber-400/50 text-amber-300 text-[10px] font-mono font-bold w-full">
-                      <span className="inline-flex items-center gap-1">
-                        <Crown size={10} />
-                        <span>VIP narx:</span>
-                      </span>
-                      <span>{product.vipPrice.toLocaleString()} so'm</span>
-                    </div>
                   )}
                 </div>
-              </div>
+
+                <div className="p-3 sm:p-4 md:p-5 flex-1 flex flex-col justify-between gap-2.5 sm:gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+                      <span className="truncate">{product.category}</span>
+                      <span className="inline-flex items-center gap-0.5 shrink-0 font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        <Star size={11} className="text-amber-500 fill-amber-500" />
+                        {product.rating}
+                      </span>
+                    </div>
+                    <h3 className="font-display text-[13px] sm:text-sm md:text-base font-semibold text-slate-900 dark:text-white leading-snug line-clamp-2 group-hover:text-[#0F294A] dark:group-hover:text-blue-400 transition-colors">
+                      {product.name}
+                    </h3>
+                  </div>
+
+                  <div className="pt-2.5 sm:pt-3 border-t border-slate-200/60 dark:border-slate-800/80 space-y-2">
+                    <div className="flex items-end justify-between gap-1.5">
+                      <div className="space-y-0.5 min-w-0">
+                        {displayOldPrice && (
+                          <p className="text-[11px] font-mono tabular-nums text-slate-400 line-through truncate">
+                            {displayOldPrice.toLocaleString()} so'm
+                          </p>
+                        )}
+                        <p className="font-mono tabular-nums text-xs sm:text-sm md:text-base font-bold text-[#0F294A] dark:text-blue-400 truncate">
+                          {displayPrice.toLocaleString()} so'm
+                        </p>
+                      </div>
+
+                      {isLocked ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenVipModal?.();
+                          }}
+                          className="inline-flex items-center justify-center gap-1 min-h-[34px] px-2.5 py-1.5 rounded-lg bg-[#070B14] border border-amber-400/60 text-amber-300 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0"
+                        >
+                          <Lock size={11} />
+                          <span>VIP</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          data-sound="cart"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onQuickAdd(product, defaultSize);
+                          }}
+                          className="inline-flex items-center justify-center gap-1 min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                        >
+                          <Plus size={12} />
+                          <span className="hidden sm:inline">Savatga</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {hasVipPrice && product.vipPrice && (
+                      <div className="inline-flex items-center justify-between gap-1 px-2 py-1 rounded-lg bg-[#070B14] border border-amber-400/50 text-amber-300 text-[10px] font-mono font-bold w-full">
+                        <span className="inline-flex items-center gap-1">
+                          <Crown size={10} />
+                          <span className="hidden sm:inline">VIP narx:</span>
+                        </span>
+                        <span className="truncate">{product.vipPrice.toLocaleString()} so'm</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </Tilt3DGlassCard>
             </StaggerItem>
           );

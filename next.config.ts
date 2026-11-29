@@ -11,6 +11,23 @@ const nextConfig: NextConfig = {
   ],
   images: {
     unoptimized: true,
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "**.r2.dev",
+        pathname: "/**",
+      },
+      {
+        protocol: "https",
+        hostname: "**.r2.cloudflarestorage.com",
+        pathname: "/**",
+      },
+      {
+        protocol: "https",
+        hostname: "images.unsplash.com",
+        pathname: "/**",
+      },
+    ],
   },
   serverExternalPackages: [
     "mongodb",
@@ -19,6 +36,7 @@ const nextConfig: NextConfig = {
     "@aws-sdk/s3-request-presigner",
     "express",
     "web-push",
+    "sharp",
   ],
   async headers() {
     return [

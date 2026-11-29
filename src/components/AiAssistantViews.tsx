@@ -131,7 +131,6 @@ const RecommendedProductMiniCard: React.FC<{
         >
           <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
             {product.category}
-            {product.weight ? ` · ${product.weight} kg` : ''}
           </p>
           <h4 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
             {product.name}
@@ -887,8 +886,10 @@ export const FloatingAiDrawer: React.FC<{
   // Keep spacing clean when Catalog already displays the floating photo-request button on bottom-right
   const positionClass =
     currentView === 'catalog'
-      ? 'bottom-[136px] right-4 md:bottom-24 md:right-6'
+      ? 'bottom-[142px] right-4 md:bottom-24 md:right-6'
       : 'bottom-20 right-4 md:bottom-6 md:right-6';
+
+  const visibilityClass = currentView === 'detail' ? 'hidden md:inline-flex' : 'inline-flex';
 
   return (
     <>
@@ -904,7 +905,7 @@ export const FloatingAiDrawer: React.FC<{
             whileTap={{ scale: 0.94 }}
             transition={{ type: 'spring', stiffness: 360, damping: 24 }}
             onClick={() => setIsOpen(true)}
-            className={`fixed ${positionClass} z-40 inline-flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#0F294A]/90 hover:bg-[#163A66] dark:bg-blue-600/90 dark:hover:bg-blue-500 backdrop-blur-xl border border-white/25 text-white text-sm font-semibold shadow-[0_14px_34px_rgba(15,41,74,0.28)] whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0F294A]`}
+            className={`fixed ${positionClass} z-40 ${visibilityClass} items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-2xl bg-[#0F294A]/92 hover:bg-[#163A66] dark:bg-blue-600/92 dark:hover:bg-blue-500 backdrop-blur-md md:backdrop-blur-xl border border-white/25 text-white text-xs sm:text-sm font-semibold shadow-[0_14px_34px_rgba(15,41,74,0.28)] whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0F294A]`}
             aria-label="AI Maslahatchini ochish"
           >
             <MessageSquare size={17} />
@@ -915,24 +916,25 @@ export const FloatingAiDrawer: React.FC<{
 
       <AnimatePresence>
         {isOpen && (
-          <div className="fixed inset-0 z-[120] flex justify-end">
+          <div className="fixed inset-0 z-[120] flex items-end md:items-stretch justify-end">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="absolute inset-0 bg-slate-950/35 backdrop-blur-sm"
+              className="absolute inset-0 bg-slate-950/45 backdrop-blur-sm"
               onClick={() => setIsOpen(false)}
             />
 
             <motion.aside
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={{ type: 'spring', stiffness: 340, damping: 32 }}
-              className="relative z-10 w-full max-w-md h-full yuyu-glass-strong border-l border-white/80 dark:border-slate-700/70 shadow-2xl flex flex-col"
+              initial={{ y: 40, opacity: 0.8 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 40, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+              className="relative z-10 w-full md:max-w-md h-[86dvh] md:h-full rounded-t-2xl md:rounded-none yuyu-glass-strong border-t md:border-t-0 md:border-l border-white/80 dark:border-slate-700/70 shadow-2xl flex flex-col pb-[env(safe-area-inset-bottom)] md:pb-0 overflow-hidden"
             >
-              <div className="px-4 py-3.5 border-b border-white/60 dark:border-slate-800/70 flex items-center justify-between gap-3 bg-white/40 dark:bg-slate-900/40">
+              <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600 mx-auto mt-2.5 mb-1 md:hidden shrink-0" />
+              <div className="px-4 py-3 border-b border-white/60 dark:border-slate-800/70 flex items-center justify-between gap-3 bg-white/40 dark:bg-slate-900/40">
                 <div className="min-w-0">
                   <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
                     YUYU AI Maslahatchi
@@ -1044,7 +1046,6 @@ export const ProductAiAdvisor: React.FC<{
             vipPrice: product.vipPrice,
             sizes: product.sizes,
             colorVariants: product.colorVariants,
-            weight: product.weight,
             isOriginal: product.isOriginal,
             rating: product.rating,
             salesCount: product.salesCount,

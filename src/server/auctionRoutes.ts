@@ -96,7 +96,7 @@ const DEFAULT_MIN_STEP = 5000;
 const DEFAULT_DURATION_HOURS = 24;
 
 const DEFAULT_AUCTION_IMAGE =
-  "/images/auction_headphones_pearl_1795274187706.jpg";
+  "/images/auction-headphones-pearl.webp";
 
 let auctionSeeded = false;
 

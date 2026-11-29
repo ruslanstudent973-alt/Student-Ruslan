@@ -52,11 +52,11 @@ import { uploadMediaSmart } from '../utils/r2MediaUpload';
 export const AUCTION_PRESET_IMAGES = [
   {
     label: 'Pearl Quloqchin',
-    url: '/images/auction_headphones_pearl_1795274187706.jpg'
+    url: '/images/auction-headphones-pearl.webp'
   },
   {
     label: 'Titanium Smart Soat',
-    url: '/images/auction_watch_titanium_1795274187033.jpg'
+    url: '/images/auction-watch-titanium.webp'
   }
 ];
 

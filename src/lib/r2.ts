@@ -4,12 +4,14 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  HeadObjectCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 export const ALLOWED_R2_FOLDERS = new Set([
   "products",
   "banners",
+  "categories",
   "avatars",
   "receipts",
   "resale",
@@ -285,3 +287,157 @@ export async function deleteFromR2(rawKey: string): Promise<void> {
     })
   );
 }
+
+export async function objectExistsInR2(rawKey: string): Promise<boolean> {
+  const key = validateR2Key(rawKey);
+  if (!key || !isR2Configured()) return false;
+  try {
+    const cfg = getR2Config();
+    const client = getR2Client();
+    await client.send(
+      new HeadObjectCommand({
+        Bucket: cfg.bucketName,
+        Key: key,
+      })
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function uploadDeterministicToR2(params: {
+  key: string;
+  buffer: Buffer | Uint8Array;
+  contentType: string;
+  skipIfExists?: boolean;
+}): Promise<{
+  key: string;
+  url: string;
+  skipped: boolean;
+  size: number;
+}> {
+  const validKey = validateR2Key(params.key);
+  if (!validKey) {
+    throw new Error(`Yaroqsiz R2 kaliti: ${params.key}`);
+  }
+  const contentType = params.contentType.toLowerCase().trim();
+  if (!ALLOWED_R2_MIME_TYPES[contentType]) {
+    throw new Error(`Qo'llab-quvvatlanmaydigan fayl turi: ${contentType}`);
+  }
+
+  if (params.skipIfExists !== false && (await objectExistsInR2(validKey))) {
+    return {
+      key: validKey,
+      url: buildR2PublicUrl(validKey),
+      skipped: true,
+      size: params.buffer.byteLength,
+    };
+  }
+
+  const cfg = getR2Config();
+  const client = getR2Client();
+  await client.send(
+    new PutObjectCommand({
+      Bucket: cfg.bucketName,
+      Key: validKey,
+      Body: params.buffer,
+      ContentType: contentType,
+      CacheControl: "public, max-age=31536000, immutable",
+    })
+  );
+
+  return {
+    key: validKey,
+    url: buildR2PublicUrl(validKey),
+    skipped: false,
+    size: params.buffer.byteLength,
+  };
+}
+
+/**
+ * Compresses any raw image buffer (JPEG/PNG/WebP/AVIF) to lightweight WebP
+ * (max width 1200px, quality ~80) using sharp. Leaves GIFs and non-images untouched.
+ */
+export async function compressImageBufferToWebp(
+  inputBuffer: Buffer,
+  mimeType: string,
+  maxWidth = 1200,
+  quality = 80
+): Promise<{ buffer: Buffer; contentType: string; ext: string }> {
+  const cleanMime = mimeType.toLowerCase().trim();
+  if (!cleanMime.startsWith("image/") || cleanMime === "image/gif" || cleanMime === "image/svg+xml") {
+    return {
+      buffer: inputBuffer,
+      contentType: cleanMime,
+      ext: ALLOWED_R2_MIME_TYPES[cleanMime] || "bin",
+    };
+  }
+
+  try {
+    const sharpModule = (await import("sharp")).default;
+    const webpBuffer = await sharpModule(inputBuffer)
+      .rotate()
+      .resize({ width: maxWidth, withoutEnlargement: true })
+      .webp({ quality })
+      .toBuffer();
+
+    return {
+      buffer: webpBuffer,
+      contentType: "image/webp",
+      ext: "webp",
+    };
+  } catch {
+    return {
+      buffer: inputBuffer,
+      contentType: cleanMime,
+      ext: ALLOWED_R2_MIME_TYPES[cleanMime] || "jpg",
+    };
+  }
+}
+
+/**
+ * Automatically converts any incoming Base64 Data URI (`data:image/...;base64,...`)
+ * into a clean, WebP-compressed Cloudflare R2 public URL when R2 is configured,
+ * ensuring no raw Base64 strings are ever persisted into MongoDB documents.
+ */
+export async function ensureR2UrlFromDataUri(
+  rawUrl: string,
+  folder = "products",
+  slugHint = "media"
+): Promise<string> {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed.startsWith("data:") || !isR2Configured()) {
+    return trimmed;
+  }
+
+  const match = /^data:([a-z0-9/+.-]+);base64,(.+)$/is.exec(trimmed);
+  if (!match) return trimmed;
+
+  const mimeType = match[1].toLowerCase().trim();
+  if (!ALLOWED_R2_MIME_TYPES[mimeType]) return trimmed;
+
+  const rawBuffer = Buffer.from(match[2], "base64");
+  if (rawBuffer.byteLength <= 0) return trimmed;
+
+  const compressed = await compressImageBufferToWebp(rawBuffer, mimeType, 1200, 80);
+
+  const safeFolder = sanitizeR2Folder(folder);
+  const safeSlug = String(slugHint || "media")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 36);
+  const hash = crypto.createHash("sha256").update(rawBuffer).digest("hex").slice(0, 16);
+  const key = `${safeFolder}/${safeSlug || "item"}-${hash}.${compressed.ext}`;
+
+  const res = await uploadDeterministicToR2({
+    key,
+    buffer: compressed.buffer,
+    contentType: compressed.contentType,
+    skipIfExists: true,
+  });
+  return res.url;
+}
+

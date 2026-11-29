@@ -559,7 +559,9 @@ async function loadAllDataFromDb(db: Db) {
     vipSettings,
     rawVipRequests,
     rawProductVideos,
-    rawCustomRequests
+    rawCustomRequests,
+    storeConfigDoc,
+    categoryDocs
   ] = await Promise.all([
     db
       .collection("products")
@@ -636,6 +638,12 @@ async function loadAllDataFromDb(db: Db) {
         { $addFields: { imageUrl: mongoStripLargeDataUriExpr("$imageUrl") } },
         { $project: { _id: 0 } }
       ])
+      .toArray(),
+    db.collection("storeConfigs").findOne({ id: "default" }, { projection: { _id: 0, __v: 0 } }),
+    db
+      .collection("categories")
+      .find({ isActive: { $ne: false } }, { projection: { _id: 0, __v: 0 } })
+      .sort({ sortOrder: 1 })
       .toArray()
   ]);
 
@@ -811,7 +819,9 @@ async function loadAllDataFromDb(db: Db) {
     },
     vipRequests,
     productVideos,
-    customRequests
+    customRequests,
+    storeConfig: storeConfigDoc || null,
+    categories: categoryDocs || []
   };
 }
 
@@ -1008,7 +1018,7 @@ router.get("/health", async (req, res) => {
 // Get all site data strictly from MongoDB
 router.get("/data", async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=300");
     const now = Date.now();
     if (cachedDataPayload && cachedDataPayload.expiresAt > now) {
       return res.json(cachedDataPayload.data);
@@ -1377,11 +1387,60 @@ router.post("/products", async (req, res) => {
       });
     }
 
+    const { ensureR2UrlFromDataUri } = await import("../lib/r2");
+    if (Array.isArray(newProduct.images)) {
+      newProduct.images = await Promise.all(
+        newProduct.images.map((img: any, idx: number) =>
+          typeof img === "string"
+            ? ensureR2UrlFromDataUri(img, "products", `${newProduct.id}-${idx}`)
+            : img
+        )
+      );
+    }
+    if (Array.isArray(newProduct.colorVariants)) {
+      newProduct.colorVariants = await Promise.all(
+        newProduct.colorVariants.map(async (cv: any, idx: number) => ({
+          ...cv,
+          imageUrl:
+            typeof cv?.imageUrl === "string"
+              ? await ensureR2UrlFromDataUri(
+                  cv.imageUrl,
+                  "products",
+                  `${newProduct.id}-color-${idx}`
+                )
+              : "",
+        }))
+      );
+    }
+
     await db.collection("products").updateOne(
       { id: newProduct.id },
       { $set: newProduct },
       { upsert: true }
     );
+
+    if (typeof newProduct.category === "string" && newProduct.category.trim()) {
+      const catName = newProduct.category.trim();
+      const catSlug =
+        catName
+          .toLowerCase()
+          .replace(/['ʻʼ`]/g, "")
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || "boshqa";
+      await db.collection("categories").updateOne(
+        { slug: catSlug },
+        {
+          $setOnInsert: {
+            slug: catSlug,
+            name: catName,
+            imageUrl: Array.isArray(newProduct.images) ? newProduct.images[0] || "" : "",
+            sortOrder: 99,
+            isActive: true
+          }
+        },
+        { upsert: true }
+      );
+    }
 
     // Automatically sync attached product videos into productVideos collection
     if (Array.isArray(newProduct.videos) && newProduct.videos.length > 0) {
@@ -1452,7 +1511,7 @@ router.delete("/products/:id", async (req, res) => {
   }
 });
 
-// Banners (preserves existing base64 images when client sends /api/media/banner/:id URLs)
+// Banners (automatically converts Base64 images to R2 URLs when R2 is configured)
 router.post("/banners", async (req, res) => {
   try {
     const db = await requireDb();
@@ -1469,18 +1528,24 @@ router.post("/banners", async (req, res) => {
       if (b?.id) existingById.set(String(b.id), b);
     }
 
-    const bannersList = rawBanners.map((b: any) => {
-      const id = String(b.id || `ban-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-      let image = b.image;
-      if (typeof image === "string" && image.startsWith("/api/media/banner/")) {
-        const refId = decodeURIComponent(image.slice("/api/media/banner/".length));
-        const prev = existingById.get(refId) || existingById.get(id);
-        if (prev?.image) {
-          image = prev.image;
+    const { ensureR2UrlFromDataUri } = await import("../lib/r2");
+    const bannersList = await Promise.all(
+      rawBanners.map(async (b: any) => {
+        const id = String(b.id || `ban-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+        let image = b.image;
+        if (typeof image === "string" && image.startsWith("/api/media/banner/")) {
+          const refId = decodeURIComponent(image.slice("/api/media/banner/".length));
+          const prev = existingById.get(refId) || existingById.get(id);
+          if (prev?.image) {
+            image = prev.image;
+          }
         }
-      }
-      return { ...b, id, image };
-    });
+        if (typeof image === "string" && image.startsWith("data:")) {
+          image = await ensureR2UrlFromDataUri(image, "banners", id);
+        }
+        return { ...b, id, image };
+      })
+    );
 
     await col.deleteMany({});
     if (bannersList.length > 0) {

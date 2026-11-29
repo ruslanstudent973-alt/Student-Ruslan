@@ -6,7 +6,7 @@ import ProductModel, { type IProductDocument } from "@/models/Product";
 import mongoose from "mongoose";
 
 export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 function isSafeMediaUrl(raw: unknown): raw is string {
   if (typeof raw !== "string") return false;
@@ -32,6 +32,7 @@ function escapeRegex(value: string): string {
 function serializeProduct(doc: any) {
   if (!doc) return null;
   const { _id, __v, ...rest } = doc;
+  const resolvedId = rest.id || (_id ? String(_id) : "");
   const numericPrice =
     typeof rest.pinduoduoPrice === "number"
       ? rest.pinduoduoPrice
@@ -42,6 +43,16 @@ function serializeProduct(doc: any) {
     ? rest.videos.filter((v: unknown) => typeof v === "string" && v.trim())
     : rest.video
     ? [String(rest.video)]
+    : [];
+  const safeImages = Array.isArray(rest.images)
+    ? rest.images.map((img: unknown, idx: number) => {
+        if (typeof img !== "string") return "";
+        const trimmed = img.trim();
+        if (trimmed.startsWith("data:") && trimmed.length > 2048) {
+          return `/api/media/product/${resolvedId}/${idx}`;
+        }
+        return trimmed;
+      }).filter(Boolean)
     : [];
   const colorVariantsArr = Array.isArray(rest.colorVariants)
     ? rest.colorVariants
@@ -54,20 +65,33 @@ function serializeProduct(doc: any) {
             typeof cv.imageUrl === "string" &&
             cv.imageUrl.trim()
         )
-        .map((cv: any) => ({
-          name: cv.name.trim(),
-          imageUrl: cv.imageUrl.trim(),
-        }))
+        .map((cv: any) => {
+          const rawUrl = cv.imageUrl.trim();
+          const lightweightUrl =
+            rawUrl.startsWith("data:") && rawUrl.length > 2048
+              ? safeImages[0] || `/api/media/product/${resolvedId}/0`
+              : rawUrl;
+          return {
+            name: cv.name.trim(),
+            imageUrl: lightweightUrl,
+          };
+        })
+    : [];
+  const tagsArr = Array.isArray(rest.tags)
+    ? rest.tags
+        .filter((t: unknown): t is string => typeof t === "string" && t.trim().length > 0)
+        .map((t: string) => t.trim())
     : [];
   return {
     ...rest,
-    id: rest.id || (_id ? String(_id) : ""),
+    id: resolvedId,
     price: numericPrice,
     pinduoduoPrice: numericPrice,
-    images: Array.isArray(rest.images) ? rest.images : [],
+    images: safeImages,
     video: typeof rest.video === "string" && rest.video.trim() ? rest.video : videosArr[0] || "",
     videos: videosArr,
     colorVariants: colorVariantsArr,
+    tags: tagsArr,
     sizes: Array.isArray(rest.sizes) ? rest.sizes : [],
   };
 }
@@ -99,6 +123,7 @@ export async function GET(request: NextRequest) {
         { name: { $regex: safePattern, $options: "i" } },
         { description: { $regex: safePattern, $options: "i" } },
         { category: { $regex: safePattern, $options: "i" } },
+        { tags: { $regex: safePattern, $options: "i" } },
       ];
     }
 
@@ -206,11 +231,18 @@ export async function GET(request: NextRequest) {
 
     const products = docs.map(serializeProduct).filter(Boolean);
 
-    return NextResponse.json({
-      success: true,
-      count: products.length,
-      products,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        count: products.length,
+        products,
+      },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+        },
+      }
+    );
   } catch (err: any) {
     return NextResponse.json(
       { error: err?.message || "Mahsulotlarni olishda xatolik yuz berdi" },
@@ -335,6 +367,16 @@ export async function POST(request: NextRequest) {
           .slice(0, 30)
       : ["Standard"];
 
+    const tags = Array.isArray(body.tags)
+      ? Array.from(
+          new Set<string>(
+            body.tags
+              .filter((t: unknown): t is string => typeof t === "string" && t.trim().length > 0)
+              .map((t: string) => t.trim().slice(0, 50))
+          )
+        ).slice(0, 30)
+      : [];
+
     const oldPrice =
       body.oldPrice !== undefined && body.oldPrice !== null && body.oldPrice !== ""
         ? Number(body.oldPrice)
@@ -343,10 +385,6 @@ export async function POST(request: NextRequest) {
       body.vipPrice !== undefined && body.vipPrice !== null && body.vipPrice !== ""
         ? Math.round(Number(body.vipPrice))
         : undefined;
-    const weight =
-      body.weight !== undefined && Number.isFinite(Number(body.weight))
-        ? Math.max(0, Number(body.weight))
-        : 0.5;
     const flashSaleEnd =
       body.isFlashSale && Number.isFinite(Number(body.flashSaleEnd))
         ? Number(body.flashSaleEnd)
@@ -396,6 +434,25 @@ export async function POST(request: NextRequest) {
         })
       : colorVariants;
 
+    const { ensureR2UrlFromDataUri } = await import("@/lib/r2");
+
+    const r2Images = await Promise.all(
+      resolvedImages.map((img, idx) =>
+        ensureR2UrlFromDataUri(img, "products", `${rawId}-${idx}`)
+      )
+    );
+
+    const r2ColorVariants = await Promise.all(
+      resolvedColorVariants.map(async (cv, idx) => ({
+        name: cv.name,
+        imageUrl: await ensureR2UrlFromDataUri(
+          cv.imageUrl,
+          "products",
+          `${rawId}-color-${idx}`
+        ),
+      }))
+    );
+
     const sellerInput =
       body.seller && typeof body.seller === "object" && !Array.isArray(body.seller)
         ? body.seller
@@ -408,10 +465,11 @@ export async function POST(request: NextRequest) {
       pinduoduoPrice: price,
       description,
       category,
-      images: resolvedImages,
+      images: r2Images,
       video: resolvedVideos[0] || primaryVideo,
       videos: resolvedVideos,
-      colorVariants: resolvedColorVariants,
+      colorVariants: r2ColorVariants,
+      tags,
       sizes: sizes.length > 0 ? sizes : ["Standard"],
       rating:
         Number.isFinite(Number(body.rating)) && Number(body.rating) >= 0 && Number(body.rating) <= 5
@@ -438,7 +496,6 @@ export async function POST(request: NextRequest) {
       isCheapPrice: Boolean(body.isCheapPrice),
       isVipOnly: Boolean(body.isVipOnly),
       isFlashSale: Boolean(body.isFlashSale),
-      weight,
       ...(oldPrice !== undefined && Number.isFinite(oldPrice) && oldPrice >= 0 ? { oldPrice } : {}),
       ...(vipPrice !== undefined && Number.isFinite(vipPrice) && vipPrice >= 0 ? { vipPrice } : {}),
       ...(flashSaleEnd !== undefined ? { flashSaleEnd } : {}),

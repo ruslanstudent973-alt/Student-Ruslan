@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Star, ChevronLeft, ChevronRight, MessageCircle, Send, X, ShieldCheck,
@@ -8,7 +8,7 @@ import {
 import { Product, Banner, View, User } from '../types';
 import { MARKUP_RATE, CURRENCY_RATE } from '../constants';
 import {
-  YuyuMonogram, SafeImage, ProductCard, YUYU_HERO_IMAGE
+  YuyuMonogram, SafeImage, ProductCard, ProductCardSkeleton, YUYU_HERO_IMAGE
 } from './YuyuPrimitives';
 import {
   StaggerGrid, StaggerItem, GlassReveal, Tilt3DGlassCard
@@ -21,6 +21,33 @@ import { ProductAiAdvisor } from './AiAssistantViews';
 export { AuthView } from './AuthView';
 
 export const MAIN_REF_LINK = 'https://t.me/yuyu_shop_bot';
+
+function usePreemptiveInfiniteScroll(
+  hasMore: boolean,
+  onLoadMore: () => void,
+  rootMargin = '600px 0px'
+) {
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!hasMore || typeof IntersectionObserver === 'undefined') return;
+    const node = sentinelRef.current;
+    if (!node) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          onLoadMore();
+        }
+      },
+      { rootMargin, threshold: 0 }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, onLoadMore, rootMargin]);
+
+  return sentinelRef;
+}
 
 export const LoadingView: React.FC<{ onRetry?: () => void }> = ({ onRetry }) => {
   const [isSlowLoad, setIsSlowLoad] = useState(false);
@@ -76,19 +103,55 @@ export const HomeView: React.FC<{
   isAdmin?: boolean;
   currentUser?: User | null;
   onOpenVipModal?: () => void;
-}> = ({ products, cart, banners, onProductClick, onAddToCart, onNavigate, onSelectCategory, currentUser, onOpenVipModal }) => {
+  isLoadingProducts?: boolean;
+  dbCategories?: Array<{ name: string; slug?: string }>;
+  heroImageUrl?: string;
+}> = ({
+  products,
+  cart,
+  banners,
+  onProductClick,
+  onAddToCart,
+  onNavigate,
+  onSelectCategory,
+  currentUser,
+  onOpenVipModal,
+  isLoadingProducts = false,
+  dbCategories = [],
+  heroImageUrl
+}) => {
   const [activeBannerIdx, setActiveBannerIdx] = useState(0);
   const [activeCategory, setActiveCategory] = useState<string>('Barchasi');
+  const [visibleCount, setVisibleCount] = useState<number>(12);
+
+  useEffect(() => {
+    setVisibleCount(12);
+  }, [activeCategory]);
 
   const categories = useMemo(() => {
-    const unique = Array.from(new Set(products.map((p) => p.category).filter(Boolean)));
+    const dbNames = Array.isArray(dbCategories)
+      ? dbCategories.map((c) => c?.name?.trim()).filter(Boolean)
+      : [];
+    const productCats = products.map((p) => p.category).filter(Boolean);
+    const unique = Array.from(new Set([...dbNames, ...productCats])) as string[];
     return ['Barchasi', ...unique];
-  }, [products]);
+  }, [products, dbCategories]);
 
-  const displayedProducts = useMemo(() => {
-    if (activeCategory === 'Barchasi') return products.slice(0, 8);
-    return products.filter((p) => p.category === activeCategory).slice(0, 8);
+  const filteredHomeProducts = useMemo(() => {
+    if (activeCategory === 'Barchasi') return products;
+    return products.filter((p) => p.category === activeCategory);
   }, [products, activeCategory]);
+
+  const displayedProducts = useMemo(
+    () => filteredHomeProducts.slice(0, visibleCount),
+    [filteredHomeProducts, visibleCount]
+  );
+
+  const hasMoreHome = visibleCount < filteredHomeProducts.length;
+  const homeSentinelRef = usePreemptiveInfiniteScroll(
+    hasMoreHome,
+    React.useCallback(() => setVisibleCount((prev) => prev + 12), [])
+  );
 
   const flashProducts = useMemo(
     () => products.filter((p) => p.isFlashSale),
@@ -98,10 +161,75 @@ export const HomeView: React.FC<{
   const activeBanner = banners && banners.length > 0 ? banners[activeBannerIdx % banners.length] : null;
 
   return (
-    <div className="space-y-14">
-      {/* Section 1: Frosted Glass Storefront Hero */}
+    <div className="space-y-8 md:space-y-14">
+      {/* Section 1: Adaptive Storefront Hero (Compact Mobile Card vs. Wide Desktop Split) */}
       <GlassReveal>
-        <section className="yuyu-glass rounded-3xl border overflow-hidden">
+        {/* Mobile Compact Hero (< 768px) — keeps first row of products visible above the fold */}
+        <section className="md:hidden yuyu-glass rounded-2xl border overflow-hidden">
+          <div className="relative flex items-center gap-3.5 p-3.5 max-h-[188px]">
+            <div className="flex-1 min-w-0 space-y-2">
+              <p className="text-[11px] font-semibold tracking-wide text-[#2563EB] dark:text-blue-400 truncate">
+                YUYU Shop · Yangi to'plam
+              </p>
+              <h1 className="font-display text-base font-bold text-slate-900 dark:text-white leading-snug line-clamp-2">
+                {activeBanner?.title || "Xitoydan saralangan tovarlar — to'g'ridan-to'g'ri sizga"}
+              </h1>
+              <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-1">
+                {activeBanner?.subtitle || "1688, Taobao va Pinduoduo dan tez yetkazib berish."}
+              </p>
+              <div className="flex items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => onNavigate((activeBanner?.link as View) || 'catalog')}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F294A] dark:bg-blue-600 text-white text-xs font-semibold whitespace-nowrap shadow-sm"
+                >
+                  <span>Katalog</span>
+                  <ArrowRight size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('auction')}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-500/12 dark:bg-blue-500/20 border border-blue-400/35 text-[#2563EB] dark:text-blue-300 text-xs font-semibold whitespace-nowrap"
+                >
+                  <Gavel size={13} />
+                  <span>Kim oshdi</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-xl overflow-hidden bg-white/50 dark:bg-slate-800/60 shrink-0 border border-white/70 dark:border-slate-700/60">
+              <SafeImage
+                src={activeBanner?.image || heroImageUrl || YUYU_HERO_IMAGE}
+                alt={activeBanner?.title || 'YUYU Shop vitrinasi'}
+                fallbackLabel="YUYU Shop"
+                priority
+                sizes="140px"
+                className="w-full h-full object-cover"
+              />
+            </div>
+          </div>
+
+          {banners && banners.length > 1 && (
+            <div className="flex items-center justify-center gap-1.5 pb-2.5">
+              {banners.map((b, idx) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setActiveBannerIdx(idx)}
+                  aria-label={`Banner ${idx + 1}`}
+                  className={`h-1.5 rounded-full transition-all ${
+                    idx === activeBannerIdx
+                      ? 'w-5 bg-[#2563EB] dark:bg-blue-400'
+                      : 'w-1.5 bg-slate-300 dark:bg-slate-700'
+                  }`}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Desktop Wide Split Hero (>= 768px) */}
+        <section className="hidden md:block yuyu-glass rounded-3xl border overflow-hidden">
           <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
             <div className="lg:col-span-6 p-8 sm:p-10 lg:p-14 flex flex-col justify-center space-y-6">
               <p className="text-xs font-semibold tracking-wide text-[#2563EB] dark:text-blue-400">
@@ -176,11 +304,13 @@ export const HomeView: React.FC<{
               )}
             </div>
 
-            <div className="lg:col-span-6 relative min-h-[280px] lg:min-h-[420px] bg-white/30 dark:bg-slate-900/40 overflow-hidden">
+            <div className="lg:col-span-6 relative aspect-[16/10] lg:aspect-auto min-h-[280px] lg:min-h-[420px] bg-white/30 dark:bg-slate-900/40 overflow-hidden">
               <SafeImage
-                src={activeBanner?.image || YUYU_HERO_IMAGE}
+                src={activeBanner?.image || heroImageUrl || YUYU_HERO_IMAGE}
                 alt={activeBanner?.title || 'YUYU Shop vitrinasi'}
                 fallbackLabel="YUYU Shop"
+                priority
+                sizes="(max-width: 1024px) 100vw, 50vw"
                 className="w-full h-full object-cover lg:absolute lg:inset-0 transition-transform duration-700 hover:scale-105"
               />
             </div>
@@ -194,13 +324,13 @@ export const HomeView: React.FC<{
       )}
 
       {/* Section 2: Category Filter & Featured Product Grid */}
-      <section className="space-y-6">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
+      <section className="space-y-4 md:space-y-6">
+        <div className="flex items-end justify-between gap-3">
+          <div className="space-y-0.5 md:space-y-1">
+            <h2 className="font-display text-lg sm:text-2xl md:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
               Ommabop mahsulotlar
             </h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
               Eng ko'p buyurtma qilinayotgan va tekshirilgan tovarlar
             </p>
           </div>
@@ -211,16 +341,16 @@ export const HomeView: React.FC<{
               if (activeCategory !== 'Barchasi') onSelectCategory(activeCategory);
               onNavigate('catalog');
             }}
-            className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0F294A] dark:text-blue-400 hover:underline whitespace-nowrap self-start md:self-auto"
+            className="min-h-[40px] inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#0F294A] dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
           >
-            <span>Barcha mahsulotlar</span>
-            <ChevronRight size={16} />
+            <span>Barchasi</span>
+            <ChevronRight size={15} />
           </button>
         </div>
 
-        {/* Interactive Category Segmented Bar with sliding glass highlight */}
+        {/* Swipeable Horizontal Category Bar */}
         {categories.length > 1 && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar snap-x">
             {categories.map((cat) => {
               const active = activeCategory === cat;
               return (
@@ -229,7 +359,7 @@ export const HomeView: React.FC<{
                   type="button"
                   whileTap={{ scale: 0.95 }}
                   onClick={() => setActiveCategory(cat)}
-                  className={`relative px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap shrink-0 transition-colors border ${
+                  className={`snap-start relative min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors border ${
                     active
                       ? 'text-white border-transparent shadow-md shadow-blue-600/20'
                       : 'yuyu-glass-subtle text-slate-700 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-800/80'
@@ -249,18 +379,42 @@ export const HomeView: React.FC<{
           </div>
         )}
 
-        {displayedProducts.length > 0 ? (
-          <StaggerGrid key={activeCategory} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {displayedProducts.map((product) => (
-              <StaggerItem key={product.id}>
-                <ProductCard
-                  product={product}
-                  currentUser={currentUser}
-                  onClick={() => onProductClick(product)}
-                />
-              </StaggerItem>
+        {isLoadingProducts && products.length === 0 ? (
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 sm:gap-4 lg:gap-6">
+            {Array.from({ length: 10 }).map((_, idx) => (
+              <ProductCardSkeleton key={`home-skel-${idx}`} />
             ))}
-          </StaggerGrid>
+          </div>
+        ) : displayedProducts.length > 0 ? (
+          <>
+            <StaggerGrid
+              key={activeCategory}
+              className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 sm:gap-4 lg:gap-6"
+            >
+              {displayedProducts.map((product, idx) => (
+                <StaggerItem key={product.id}>
+                  <ProductCard
+                    product={product}
+                    currentUser={currentUser}
+                    priority={idx < 4}
+                    onClick={() => onProductClick(product)}
+                  />
+                </StaggerItem>
+              ))}
+            </StaggerGrid>
+            {hasMoreHome && (
+              <div ref={homeSentinelRef} className="flex justify-center pt-2">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + 12)}
+                  className="min-h-[44px] inline-flex items-center gap-2 px-6 py-3 rounded-2xl yuyu-glass border text-sm font-semibold text-[#0F294A] dark:text-blue-300 hover:bg-white/90 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <span>Ko'proq yuklash ({filteredHomeProducts.length - visibleCount} ta qoldi)</span>
+                  <ArrowRight size={15} />
+                </button>
+              </div>
+            )}
+          </>
         ) : (
           <div className="py-16 text-center yuyu-glass rounded-3xl border text-slate-500 dark:text-slate-400 text-sm">
             Ushbu toifada hozircha mahsulotlar mavjud emas.
@@ -269,17 +423,19 @@ export const HomeView: React.FC<{
       </section>
 
       {/* Personalized Cart-Based Recommendations */}
-      <CartRecommendationsSection
-        cart={cart}
-        products={products}
-        currentUser={currentUser}
-        onOpenVipModal={onOpenVipModal}
-        onProductClick={onProductClick}
-        onQuickAdd={onAddToCart}
-      />
+      <div className="yuyu-cv-section">
+        <CartRecommendationsSection
+          cart={cart}
+          products={products}
+          currentUser={currentUser}
+          onOpenVipModal={onOpenVipModal}
+          onProductClick={onProductClick}
+          onQuickAdd={onAddToCart}
+        />
+      </div>
 
       {/* Section 3: Service & Logistics Proof Strip (3D Glass Cards) */}
-      <StaggerGrid className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
+      <StaggerGrid className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2 yuyu-cv-section">
         <StaggerItem>
           <Tilt3DGlassCard maxTilt={5} className="yuyu-glass p-6 rounded-3xl border flex items-start gap-4">
             <div className="w-11 h-11 rounded-2xl bg-blue-500/12 dark:bg-blue-500/20 text-[#2563EB] dark:text-blue-400 flex items-center justify-center shrink-0">
@@ -387,8 +543,8 @@ const FlashSaleDesktopSection: React.FC<{
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-        {products.slice(0, 4).map((product) => (
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2.5 sm:gap-4 lg:gap-6">
+        {products.slice(0, 5).map((product) => (
           <ProductCard key={product.id} product={product} currentUser={currentUser} onClick={() => onProductClick(product)} />
         ))}
       </div>
@@ -405,18 +561,50 @@ export const CatalogView: React.FC<{
   onNavigate?: (view: View) => void;
   videoCount?: number;
   pricedCustomRequestsCount?: number;
-}> = ({ products, initialCategory = 'Barchasi', onProductClick, currentUser, onNavigate, videoCount = 0, pricedCustomRequestsCount = 0 }) => {
+  isLoadingProducts?: boolean;
+  dbCategories?: Array<{ name: string; slug?: string }>;
+}> = ({
+  products,
+  initialCategory = 'Barchasi',
+  onProductClick,
+  currentUser,
+  onNavigate,
+  videoCount = 0,
+  pricedCustomRequestsCount = 0,
+  isLoadingProducts = false,
+  dbCategories = []
+}) => {
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [sortBy, setSortBy] = useState<'default' | 'price-asc' | 'price-desc' | 'popular'>('default');
+  const [visibleCount, setVisibleCount] = useState<number>(12);
 
   useEffect(() => {
     setSelectedCategory(initialCategory || 'Barchasi');
   }, [initialCategory]);
 
-  const categories = useMemo(() => {
-    const unique = Array.from(new Set(products.map((p) => p.category).filter(Boolean)));
-    return ['Barchasi', ...unique];
-  }, [products]);
+  useEffect(() => {
+    setVisibleCount(12);
+  }, [selectedCategory, sortBy]);
+
+  const { categories, categoryCounts } = useMemo(() => {
+    const counts: Record<string, number> = { Barchasi: products.length };
+    if (Array.isArray(dbCategories)) {
+      for (const c of dbCategories) {
+        const name = c?.name?.trim();
+        if (name && counts[name] === undefined) {
+          counts[name] = 0;
+        }
+      }
+    }
+    for (let i = 0; i < products.length; i++) {
+      const cat = products[i].category;
+      if (cat) counts[cat] = (counts[cat] || 0) + 1;
+    }
+    return {
+      categories: ['Barchasi', ...Object.keys(counts).filter((k) => k !== 'Barchasi')],
+      categoryCounts: counts
+    };
+  }, [products, dbCategories]);
 
   const sortedAndFiltered = useMemo(() => {
     const base =
@@ -434,19 +622,53 @@ export const CatalogView: React.FC<{
     return base;
   }, [products, selectedCategory, sortBy]);
 
+  const paginatedCatalogProducts = useMemo(
+    () => sortedAndFiltered.slice(0, visibleCount),
+    [sortedAndFiltered, visibleCount]
+  );
+
+  const hasMoreCatalog = visibleCount < sortedAndFiltered.length;
+  const catalogSentinelRef = usePreemptiveInfiniteScroll(
+    hasMoreCatalog,
+    React.useCallback(() => setVisibleCount((prev) => prev + 12), [])
+  );
+
+  const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
+
+  const sortLabels: Record<'default' | 'price-asc' | 'price-desc' | 'popular', string> = {
+    default: 'Standart',
+    popular: 'Ommabop',
+    'price-asc': 'Arzonroq avval',
+    'price-desc': 'Qimmatroq avval'
+  };
+
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
-        <div className="space-y-1">
-          <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
-            Mahsulotlar katalogi
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 tabular-nums">
-            Jami {sortedAndFiltered.length} ta mahsulot topildi
-          </p>
+    <div className="space-y-5 md:space-y-8">
+      {/* Header + Mobile Filter Bottom Sheet Trigger & Desktop Sort Control */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 md:pb-6 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
+              Mahsulotlar katalogi
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 tabular-nums">
+              Jami {sortedAndFiltered.length} ta mahsulot topildi
+            </p>
+          </div>
+
+          {/* Mobile "Filter & Sort" Bottom Sheet Trigger (< 1024px) */}
+          <button
+            type="button"
+            onClick={() => setIsMobileFilterOpen(true)}
+            className="lg:hidden min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl yuyu-glass border text-xs font-semibold text-slate-800 dark:text-slate-100 shrink-0 shadow-xs"
+          >
+            <SlidersHorizontal size={15} className="text-[#2563EB] dark:text-blue-400" />
+            <span>Filtr va Saralash</span>
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        {/* Desktop Sort Controls (>= 1024px) */}
+        <div className="hidden lg:flex flex-wrap items-center gap-2.5">
           {onNavigate && (
             <motion.button
               type="button"
@@ -455,7 +677,7 @@ export const CatalogView: React.FC<{
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border yuyu-glass-subtle text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-white/85 dark:hover:bg-slate-800 transition-colors"
             >
               <Search size={15} />
-              <span>Qidiruv</span>
+              <span>Kengaytirilgan qidiruv</span>
             </motion.button>
           )}
           <label className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
@@ -474,6 +696,41 @@ export const CatalogView: React.FC<{
         </div>
       </div>
 
+      {/* Mobile Swipeable Category Bar (< 1024px) */}
+      <div className="lg:hidden flex items-center gap-2 overflow-x-auto no-scrollbar snap-x pb-1">
+        {onNavigate && (
+          <button
+            type="button"
+            onClick={() => onNavigate('videos')}
+            className="snap-start min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 bg-[#070B14]/90 dark:bg-blue-950/80 text-white border border-slate-800 dark:border-blue-500/40"
+          >
+            <Play size={13} className="fill-current text-blue-400 shrink-0" />
+            <span>Videolar ({videoCount})</span>
+          </button>
+        )}
+        {categories.map((cat) => {
+          const count = categoryCounts[cat] || 0;
+          const active = selectedCategory === cat;
+          return (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setSelectedCategory(cat)}
+              className={`snap-start min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors ${
+                active
+                  ? 'bg-[#0F294A] dark:bg-blue-600 text-white border-transparent shadow-sm'
+                  : 'yuyu-glass-subtle text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              <span>{cat}</span>
+              <span className={`font-mono text-[11px] ${active ? 'text-blue-200' : 'text-slate-400'}`}>
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       {onNavigate && (
         <PhotoSourcingBanner
           compact
@@ -483,13 +740,13 @@ export const CatalogView: React.FC<{
         />
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-[250px_1fr] gap-8 items-start">
-        {/* Left Frosted Glass Category Sidebar */}
-        <aside className="yuyu-glass p-5 rounded-3xl border lg:sticky lg:top-24 space-y-4">
+      <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-6 lg:gap-8 items-start">
+        {/* Desktop Left Frosted Glass Category Sidebar (>= 1024px) */}
+        <aside className="hidden lg:block yuyu-glass p-5 rounded-3xl border lg:sticky lg:top-24 space-y-4">
           <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
             Toifalar
           </h2>
-          <div className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible no-scrollbar">
+          <div className="flex flex-col gap-1.5">
             {onNavigate && (
               <motion.button
                 type="button"
@@ -508,10 +765,7 @@ export const CatalogView: React.FC<{
             )}
 
             {categories.map((cat) => {
-              const count =
-                cat === 'Barchasi'
-                  ? products.length
-                  : products.filter((p) => p.category === cat).length;
+              const count = categoryCounts[cat] || 0;
               const active = selectedCategory === cat;
               return (
                 <motion.button
@@ -519,7 +773,7 @@ export const CatalogView: React.FC<{
                   type="button"
                   whileTap={{ scale: 0.97 }}
                   onClick={() => setSelectedCategory(cat)}
-                  className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all whitespace-nowrap shrink-0 text-left ${
+                  className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap shrink-0 text-left ${
                     active
                       ? 'bg-[#0F294A] dark:bg-blue-600 text-white shadow-md shadow-[#0F294A]/15'
                       : 'text-slate-700 dark:text-slate-300 hover:bg-white/75 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
@@ -539,19 +793,47 @@ export const CatalogView: React.FC<{
           </div>
         </aside>
 
-        {/* Right Product Grid with staggered cascade */}
-        <div>
-          {sortedAndFiltered.length > 0 ? (
-            <StaggerGrid
-              key={`${selectedCategory}-${sortBy}`}
-              className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6"
-            >
-              {sortedAndFiltered.map((p) => (
-                <StaggerItem key={p.id}>
-                  <ProductCard product={p} currentUser={currentUser} onClick={() => onProductClick(p)} />
-                </StaggerItem>
+        {/* Right Product Grid: Strict 2-col on mobile, 3-col on tablet, 3-to-4 col beside sidebar on desktop */}
+        <div className="space-y-6">
+          {isLoadingProducts && products.length === 0 ? (
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-4 lg:gap-6">
+              {Array.from({ length: 12 }).map((_, idx) => (
+                <ProductCardSkeleton key={`cat-skel-${idx}`} />
               ))}
-            </StaggerGrid>
+            </div>
+          ) : paginatedCatalogProducts.length > 0 ? (
+            <>
+              <StaggerGrid
+                key={`${selectedCategory}-${sortBy}`}
+                className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-4 lg:gap-6"
+              >
+                {paginatedCatalogProducts.map((p, idx) => (
+                  <StaggerItem key={p.id}>
+                    <ProductCard
+                      product={p}
+                      currentUser={currentUser}
+                      priority={idx < 4}
+                      onClick={() => onProductClick(p)}
+                    />
+                  </StaggerItem>
+                ))}
+              </StaggerGrid>
+
+              {hasMoreCatalog && (
+                <div ref={catalogSentinelRef} className="flex justify-center pt-2">
+                  <motion.button
+                    type="button"
+                    whileHover={{ y: -2 }}
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => setVisibleCount((prev) => prev + 12)}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-6 py-3 rounded-2xl yuyu-glass border text-sm font-semibold text-[#0F294A] dark:text-blue-300 hover:bg-white/90 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <span>Ko'proq yuklash ({sortedAndFiltered.length - visibleCount} ta qoldi)</span>
+                    <ArrowRight size={15} />
+                  </motion.button>
+                </div>
+              )}
+            </>
           ) : (
             <div className="py-20 text-center yuyu-glass rounded-3xl border space-y-3">
               <Package size={36} className="mx-auto text-slate-300 dark:text-slate-600" />
@@ -562,6 +844,111 @@ export const CatalogView: React.FC<{
           )}
         </div>
       </div>
+
+      {/* Mobile Filter & Sort Slide-Up Bottom Sheet Drawer */}
+      <AnimatePresence>
+        {isMobileFilterOpen && (
+          <div className="lg:hidden fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-xs">
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 380, damping: 34 }}
+              className="w-full max-h-[82vh] bg-white dark:bg-[#0B1224] rounded-t-2xl border-t border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] shadow-2xl"
+            >
+              <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-3 mb-1 shrink-0" />
+              <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
+                <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  Filtr va Saralash
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileFilterOpen(false)}
+                  aria-label="Yopish"
+                  className="min-w-[44px] min-h-[44px] -mr-2 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-6">
+                {/* Sort Options */}
+                <div className="space-y-2.5">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Saralash tartibi
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['default', 'popular', 'price-asc', 'price-desc'] as const).map((opt) => {
+                      const active = sortBy === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setSortBy(opt)}
+                          className={`min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-semibold border text-left flex items-center justify-between transition-colors ${
+                            active
+                              ? 'bg-[#0F294A] dark:bg-blue-600 text-white border-transparent'
+                              : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          <span>{sortLabels[opt]}</span>
+                          {active && <Check size={14} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Category Selection */}
+                <div className="space-y-2.5">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Toifani tanlang
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {categories.map((cat) => {
+                      const active = selectedCategory === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setSelectedCategory(cat)}
+                          className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                            active
+                              ? 'bg-[#0F294A] dark:bg-blue-600 text-white border-transparent'
+                              : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {cat} ({categoryCounts[cat] || 0})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 border-t border-slate-200/80 dark:border-slate-800 flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('Barchasi');
+                    setSortBy('default');
+                  }}
+                  className="min-h-[46px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                >
+                  Tozalash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileFilterOpen(false)}
+                  className="min-h-[46px] flex-1 rounded-xl bg-[#0F294A] dark:bg-blue-600 text-white text-sm font-semibold shadow-md"
+                >
+                  Natijalarni ko'rish ({sortedAndFiltered.length})
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };
@@ -577,26 +964,72 @@ export const SearchView: React.FC<{
   playSound: () => void;
   currentUser?: User | null;
 }> = ({ t, query, setQuery, results, onProductClick, filters, setFilters, playSound, currentUser }) => {
+  const [localQuery, setLocalQuery] = useState(query);
+  const [visibleCount, setVisibleCount] = useState(12);
+
+  useEffect(() => {
+    setLocalQuery(query);
+  }, [query]);
+
+  // 300ms debounced search input to keep typing silky-smooth on mobile
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (localQuery !== query) {
+        setQuery(localQuery);
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [localQuery, query, setQuery]);
+
+  useEffect(() => {
+    setVisibleCount(12);
+  }, [query, filters.minPrice, filters.maxPrice, filters.rating]);
+
+  const paginatedResults = useMemo(
+    () => results.slice(0, visibleCount),
+    [results, visibleCount]
+  );
+
+  const hasMoreSearch = visibleCount < results.length;
+  const searchSentinelRef = usePreemptiveInfiniteScroll(
+    hasMoreSearch,
+    React.useCallback(() => setVisibleCount((prev) => prev + 12), [])
+  );
+
   const resetFilters = () => {
     playSound();
+    setLocalQuery('');
     setQuery('');
     setFilters({ minPrice: 0, maxPrice: 10000000, rating: 0 });
   };
 
+  const [isMobileSearchFilterOpen, setIsMobileSearchFilterOpen] = useState(false);
+
   return (
-    <div className="space-y-8">
-      <div className="pb-6 border-b border-slate-200 dark:border-slate-800 space-y-1">
-        <h1 className="font-display text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
-          {t.search}
-        </h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          Nomi, toifasi, narx oralig'i va reyting bo'yicha aniq qidiruv
-        </p>
+    <div className="space-y-6 md:space-y-8">
+      <div className="flex items-end justify-between gap-3 pb-4 md:pb-6 border-b border-slate-200 dark:border-slate-800">
+        <div className="space-y-1">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
+            {t.search}
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            Nomi, toifasi, narx oralig'i va reyting bo'yicha aniq qidiruv
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setIsMobileSearchFilterOpen(true)}
+          className="lg:hidden min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl yuyu-glass border text-xs font-semibold text-slate-800 dark:text-slate-100 shrink-0"
+        >
+          <SlidersHorizontal size={15} className="text-[#2563EB] dark:text-blue-400" />
+          <span>Filtrlar</span>
+        </button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-8 items-start">
-        {/* Persistent Frosted Glass Filter Panel */}
-        <aside className="yuyu-glass p-6 rounded-3xl border lg:sticky lg:top-24 space-y-6">
+        {/* Desktop Persistent Frosted Glass Filter Panel (>= 1024px) */}
+        <aside className="hidden lg:block yuyu-glass p-6 rounded-3xl border lg:sticky lg:top-24 space-y-6">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-slate-900 dark:text-white font-display font-semibold text-sm">
               <SlidersHorizontal size={16} />
@@ -619,8 +1052,8 @@ export const SearchView: React.FC<{
             <div className="relative">
               <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                value={localQuery}
+                onChange={(e) => setLocalQuery(e.target.value)}
                 placeholder="Mahsulot nomi..."
                 className="w-full yuyu-glass-input border rounded-xl py-2.5 pl-10 pr-3 text-sm text-slate-900 dark:text-white outline-none focus:border-[#2563EB]"
               />
@@ -684,16 +1117,47 @@ export const SearchView: React.FC<{
             <span className="tabular-nums">
               Natijalar: <strong className="text-slate-900 dark:text-white">{results.length} ta</strong>
             </span>
+            {(filters.minPrice > 0 || filters.maxPrice < 10000000 || filters.rating > 0 || localQuery) && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="text-xs font-semibold text-[#2563EB] dark:text-blue-400 hover:underline"
+              >
+                Filtrlarni tozalash
+              </button>
+            )}
           </div>
 
-          {results.length > 0 ? (
-            <StaggerGrid className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
-              {results.map((p) => (
-                <StaggerItem key={p.id}>
-                  <ProductCard product={p} currentUser={currentUser} onClick={() => onProductClick(p)} />
-                </StaggerItem>
-              ))}
-            </StaggerGrid>
+          {paginatedResults.length > 0 ? (
+            <>
+              <StaggerGrid className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-4 lg:gap-6">
+                {paginatedResults.map((p, idx) => (
+                  <StaggerItem key={p.id}>
+                    <ProductCard
+                      product={p}
+                      currentUser={currentUser}
+                      priority={idx < 4}
+                      onClick={() => onProductClick(p)}
+                    />
+                  </StaggerItem>
+                ))}
+              </StaggerGrid>
+
+              {hasMoreSearch && (
+                <div ref={searchSentinelRef} className="flex justify-center pt-2">
+                  <motion.button
+                    type="button"
+                    whileHover={{ y: -2 }}
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => setVisibleCount((prev) => prev + 12)}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-6 py-3 rounded-2xl yuyu-glass border text-sm font-semibold text-[#0F294A] dark:text-blue-300 hover:bg-white/90 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <span>Ko'proq yuklash ({results.length - visibleCount} ta qoldi)</span>
+                    <ArrowRight size={15} />
+                  </motion.button>
+                </div>
+              )}
+            </>
           ) : (
             <div className="py-20 text-center yuyu-glass rounded-3xl border space-y-3">
               <Search size={36} className="mx-auto text-slate-300 dark:text-slate-600" />
@@ -703,7 +1167,7 @@ export const SearchView: React.FC<{
               <button
                 type="button"
                 onClick={resetFilters}
-                className="text-xs font-semibold text-[#2563EB] dark:text-blue-400 hover:underline"
+                className="min-h-[44px] px-4 text-xs font-semibold text-[#2563EB] dark:text-blue-400 hover:underline"
               >
                 Filtrlarni qayta tiklash
               </button>
@@ -711,6 +1175,104 @@ export const SearchView: React.FC<{
           )}
         </div>
       </div>
+
+      {/* Mobile Search Filter Bottom Sheet */}
+      <AnimatePresence>
+        {isMobileSearchFilterOpen && (
+          <div className="lg:hidden fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-xs">
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 380, damping: 34 }}
+              className="w-full max-h-[82vh] bg-white dark:bg-[#0B1224] rounded-t-2xl border-t border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] shadow-2xl"
+            >
+              <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-3 mb-1 shrink-0" />
+              <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
+                <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  Qidiruv filtrlari
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileSearchFilterOpen(false)}
+                  aria-label="Yopish"
+                  className="min-w-[44px] min-h-[44px] -mr-2 rounded-xl flex items-center justify-center text-slate-500"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-5">
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                    {t.price} (UZS)
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-slate-500">{t.minPrice}</label>
+                      <input
+                        type="number"
+                        value={filters.minPrice}
+                        onChange={(e) => setFilters({ ...filters, minPrice: Number(e.target.value) })}
+                        className="w-full yuyu-glass-input border rounded-xl px-3 py-2.5 text-base font-mono tabular-nums outline-none focus:border-[#2563EB]"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-slate-500">{t.maxPrice}</label>
+                      <input
+                        type="number"
+                        value={filters.maxPrice}
+                        onChange={(e) => setFilters({ ...filters, maxPrice: Number(e.target.value) })}
+                        className="w-full yuyu-glass-input border rounded-xl px-3 py-2.5 text-base font-mono tabular-nums outline-none focus:border-[#2563EB]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">{t.rating}</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[0, 3, 4, 4.5].map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => {
+                          playSound();
+                          setFilters({ ...filters, rating: r });
+                        }}
+                        className={`min-h-[44px] py-2.5 px-3 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                          filters.rating === r
+                            ? 'bg-[#0F294A] dark:bg-blue-600 text-white'
+                            : 'bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {r === 0 ? 'Barchasi' : `${r}+ yulduz`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 border-t border-slate-200/80 dark:border-slate-800 flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="min-h-[46px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                >
+                  Tozalash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileSearchFilterOpen(false)}
+                  className="min-h-[46px] flex-1 rounded-xl bg-[#0F294A] dark:bg-blue-600 text-white text-sm font-semibold shadow-md"
+                >
+                  Natijalarni ko'rish ({results.length})
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };
@@ -858,27 +1420,144 @@ export const DetailView: React.FC<{
     }
   };
 
+  const mobileCarouselRef = useRef<HTMLDivElement | null>(null);
+
+  const handleMobileCarouselScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (!el || el.clientWidth <= 0) return;
+    const idx = Math.round(el.scrollLeft / el.clientWidth);
+    if (idx !== activeMedia && idx >= 0 && idx < mediaItems.length) {
+      setHeroOverrideImage(null);
+      setActiveMedia(idx);
+    }
+  };
+
+  const effectiveMobilePrice =
+    hasVipPrice && vipInfo.hasVipPriceAccess && product.vipPrice
+      ? product.vipPrice
+      : displayPrice;
+
   return (
-    <div className="space-y-14">
-      {/* Breadcrumb Back Action */}
-      <div>
+    <div className="space-y-8 md:space-y-14 pb-10 md:pb-0">
+      {/* Breadcrumb Back Action + Mobile Quick Share/Wishlist */}
+      <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => {
             playSound();
             onBack();
           }}
-          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-[#0F294A] dark:hover:text-white transition-colors"
+          className="min-h-[44px] inline-flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-[#0F294A] dark:hover:text-white transition-colors"
         >
           <ChevronLeft size={18} />
           <span>Katalogga qaytish</span>
         </button>
+
+        <div className="flex md:hidden items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onToggleWishlist(product.id)}
+            aria-label={t.wishlist}
+            className={`min-w-[44px] min-h-[44px] rounded-xl border flex items-center justify-center transition-colors ${
+              isWishlisted
+                ? 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900/50 text-red-600'
+                : 'yuyu-glass-subtle text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <Heart size={18} className={isWishlisted ? 'fill-current' : ''} />
+          </button>
+          <button
+            type="button"
+            onClick={handleShare}
+            aria-label={t.share}
+            className="min-w-[44px] min-h-[44px] rounded-xl border yuyu-glass-subtle flex items-center justify-center text-slate-600 dark:text-slate-300"
+          >
+            <Share2 size={18} />
+          </button>
+        </div>
       </div>
 
-      {/* Contiguous 12-Column Desktop PDP */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-        {/* Left 7 Columns: Frosted Glass Gallery */}
-        <div className="lg:col-span-7 space-y-4">
+      {/* Contiguous Adaptive PDP (Mobile Full-Width Carousel vs. Desktop 12-Col Split) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
+        {/* ================= MOBILE SWIPEABLE IMAGE CAROUSEL (< 768px) ================= */}
+        <div className="md:hidden space-y-3">
+          <div className="relative aspect-square w-full yuyu-glass rounded-2xl border overflow-hidden">
+            {/* Pagination Dots on Top of Mobile Image Carousel */}
+            {mediaItems.length > 1 && (
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/45 backdrop-blur-xs">
+                {mediaItems.map((_, idx) => {
+                  const isDotActive = !heroOverrideImage && activeMedia === idx;
+                  return (
+                    <button
+                      key={`mob-dot-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setHeroOverrideImage(null);
+                        setActiveMedia(idx);
+                        if (mobileCarouselRef.current) {
+                          mobileCarouselRef.current.scrollTo({
+                            left: idx * mobileCarouselRef.current.clientWidth,
+                            behavior: 'smooth'
+                          });
+                        }
+                      }}
+                      aria-label={`Rasm ${idx + 1}`}
+                      className={`h-1.5 rounded-full transition-all ${
+                        isDotActive ? 'w-5 bg-white' : 'w-1.5 bg-white/50'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            )}
+
+            {heroOverrideImage ? (
+              <div className="w-full h-full flex items-center justify-center p-4">
+                <SafeImage
+                  src={heroOverrideImage}
+                  alt={selectedColor ? `${product.name} - ${selectedColor}` : product.name}
+                  fallbackLabel={product.name}
+                  priority
+                  sizes="100vw"
+                  className="max-h-full max-w-full object-contain"
+                />
+              </div>
+            ) : (
+              <div
+                ref={mobileCarouselRef}
+                onScroll={handleMobileCarouselScroll}
+                className="w-full h-full flex overflow-x-auto snap-x snap-mandatory no-scrollbar"
+              >
+                {(mediaItems.length > 0 ? mediaItems : [product.images?.[0] || '']).map((item, idx) => (
+                  <div
+                    key={`mob-slide-${idx}`}
+                    className="w-full h-full shrink-0 snap-center flex items-center justify-center p-4"
+                  >
+                    {isVideo(item) ? (
+                      <video
+                        src={item}
+                        controls
+                        className="max-h-full max-w-full rounded-xl object-contain"
+                      />
+                    ) : (
+                      <SafeImage
+                        src={item}
+                        alt={`${product.name} ${idx + 1}`}
+                        fallbackLabel={product.name}
+                        priority={idx === 0}
+                        sizes="100vw"
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ================= DESKTOP GALLERY WITH THUMBNAILS (>= 768px) ================= */}
+        <div className="hidden md:block lg:col-span-7 space-y-4">
           <div className="aspect-[4/3] w-full yuyu-glass rounded-3xl border overflow-hidden flex items-center justify-center p-6">
             <AnimatePresence mode="wait">
               <motion.div
@@ -948,8 +1627,8 @@ export const DetailView: React.FC<{
         </div>
 
         {/* Right 5 Columns: Contiguous Sticky Frosted Glass Purchase Module */}
-        <div className="lg:col-span-5 lg:sticky lg:top-24 yuyu-glass rounded-3xl border p-7 sm:p-8 space-y-6">
-          <div className="space-y-3">
+        <div className="lg:col-span-5 lg:sticky lg:top-24 yuyu-glass rounded-2xl md:rounded-3xl border p-5 sm:p-7 md:p-8 space-y-5 md:space-y-6">
+          <div className="space-y-2.5 md:space-y-3">
             {/* Unboxed quiet metadata */}
             <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span>{product.category}</span>
@@ -966,11 +1645,11 @@ export const DetailView: React.FC<{
               )}
             </div>
 
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight leading-tight">
+            <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-bold text-slate-900 dark:text-white tracking-tight leading-tight">
               {product.name}
             </h1>
 
-            <div className="pt-2 space-y-2.5">
+            <div className="pt-1 md:pt-2 space-y-2.5">
               {product.isVipOnly && (
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#070B14] border border-amber-400/60 text-amber-300 text-xs font-mono font-bold shadow-[0_0_16px_rgba(251,191,36,0.25)]">
                   {isVipLocked ? <Lock size={13} /> : <Crown size={13} />}
@@ -980,7 +1659,7 @@ export const DetailView: React.FC<{
 
               <div className="space-y-1">
                 {displayOldPrice && (
-                  <div className="flex items-center gap-2 text-sm font-mono tabular-nums">
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-mono tabular-nums">
                     <span className="text-slate-400 line-through">
                       {displayOldPrice.toLocaleString()} so'm
                     </span>
@@ -992,9 +1671,9 @@ export const DetailView: React.FC<{
                   </div>
                 )}
                 <p
-                  className={`font-mono tabular-nums text-3xl font-bold ${
+                  className={`font-mono tabular-nums text-2xl sm:text-3xl font-bold ${
                     hasVipPrice && vipInfo.hasVipPriceAccess
-                      ? 'text-slate-400 line-through text-xl'
+                      ? 'text-slate-400 line-through text-lg sm:text-xl'
                       : 'text-[#0F294A] dark:text-blue-400'
                   }`}
                 >
@@ -1009,7 +1688,7 @@ export const DetailView: React.FC<{
                       <Crown size={14} className="text-amber-400" />
                       <span>VIP narx:</span>
                     </div>
-                    <p className="font-mono tabular-nums text-xl font-bold text-amber-300">
+                    <p className="font-mono tabular-nums text-lg sm:text-xl font-bold text-amber-300">
                       {product.vipPrice.toLocaleString()} so'm
                     </p>
                   </div>
@@ -1021,7 +1700,7 @@ export const DetailView: React.FC<{
                     <button
                       type="button"
                       onClick={() => onOpenVipModal?.()}
-                      className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 text-xs font-bold whitespace-nowrap"
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 text-xs font-bold whitespace-nowrap"
                     >
                       VIP bo'lish
                     </button>
@@ -1049,7 +1728,7 @@ export const DetailView: React.FC<{
                   {colorVariants.length} xil rang
                 </span>
               </div>
-              <div className="flex items-center gap-3 overflow-x-auto pb-2 pt-1 px-1 no-scrollbar">
+              <div className="flex items-center gap-3 overflow-x-auto pb-2 pt-1 px-1 no-scrollbar snap-x">
                 {colorVariants.map((variant, idx) => {
                   const isSelected = selectedColor === variant.name;
                   return (
@@ -1064,7 +1743,7 @@ export const DetailView: React.FC<{
                         setSelectedColorImage(variant.imageUrl);
                         setHeroOverrideImage(variant.imageUrl);
                       }}
-                      className="group shrink-0 flex flex-col items-center gap-1.5 text-center focus:outline-none"
+                      className="snap-start group shrink-0 flex flex-col items-center gap-1.5 text-center focus:outline-none"
                     >
                       <div
                         className={`relative w-16 h-16 rounded-xl overflow-hidden transition-all yuyu-glass-subtle ${
@@ -1120,7 +1799,7 @@ export const DetailView: React.FC<{
                       playSound();
                       setSelectedSize(s);
                     }}
-                    className={`px-4 py-2 rounded-xl text-sm font-medium border transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium border transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
                       isActiveSize
                         ? 'bg-[#0F294A] dark:bg-blue-600 text-white border-[#0F294A] dark:border-blue-600 ring-2 ring-[#2563EB]/30 shadow-sm'
                         : 'yuyu-glass-subtle text-slate-700 dark:text-slate-300 border-slate-200/80 dark:border-slate-700 hover:border-[#2563EB]/60'
@@ -1134,8 +1813,8 @@ export const DetailView: React.FC<{
             </div>
           </div>
 
-          {/* Purchase CTAs */}
-          <div className="space-y-3 pt-2">
+          {/* Desktop Purchase CTAs (hidden on mobile because mobile uses the Sticky Bottom Purchase Bar) */}
+          <div className="hidden md:block space-y-3 pt-2">
             {isVipLocked ? (
               <div className="space-y-3">
                 <div className="p-4 rounded-xl bg-[#070B14] border border-amber-400/50 text-white space-y-2">
@@ -1264,9 +1943,9 @@ export const DetailView: React.FC<{
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span>Taxminiy vazn</span>
-              <span className="font-mono tabular-nums font-medium text-slate-800 dark:text-slate-200">
-                {product.weight ? `${product.weight} kg` : "Omborda o'lchanadi"}
+              <span>Kargo to&apos;lovi</span>
+              <span className="font-medium text-slate-800 dark:text-slate-200">
+                Xitoy omborida tortilgach (alohida)
               </span>
             </div>
             <div className="flex items-center justify-between">
@@ -1274,6 +1953,69 @@ export const DetailView: React.FC<{
               <span className="font-medium text-slate-800 dark:text-slate-200">7–15 kun</span>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* ================= MOBILE STICKY BOTTOM PURCHASE BAR (< 768px) ================= */}
+      <div className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-white/95 dark:bg-[#0B1224]/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800/80 px-3.5 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] shadow-[0_-8px_28px_rgba(15,23,42,0.08)]">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <p className="font-mono tabular-nums text-base font-bold text-[#0F294A] dark:text-blue-400 truncate">
+              {effectiveMobilePrice.toLocaleString()} so'm
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {selectedColor ? `${selectedColor} · ` : ''}
+              {selectedSize}
+            </p>
+          </div>
+
+          {isVipLocked ? (
+            <button
+              type="button"
+              onClick={() => onOpenVipModal?.()}
+              className="min-h-[46px] flex-1 max-w-[230px] px-4 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow-md"
+            >
+              <Crown size={15} />
+              <span>VIP bo'lish</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!validateVariantSelection()) return;
+                  onAddToCart(
+                    product,
+                    selectedSize,
+                    1,
+                    selectedColor || undefined,
+                    selectedColorImage || undefined
+                  );
+                }}
+                className="min-h-[46px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-200/80 dark:border-slate-700 font-semibold text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <PlusCircle size={15} />
+                <span>Savatga</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!validateVariantSelection()) return;
+                  onOrder(
+                    product,
+                    selectedSize,
+                    1,
+                    selectedColor || undefined,
+                    selectedColorImage || undefined
+                  );
+                }}
+                className="min-h-[46px] px-4 rounded-xl bg-[#0F294A] dark:bg-blue-600 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap shadow-md shadow-[#0F294A]/20"
+              >
+                <CreditCard size={15} />
+                <span>{t.buy}</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1336,20 +2078,21 @@ const ReviewModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-950/45 backdrop-blur-md">
+    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/50 backdrop-blur-xs sm:backdrop-blur-md">
       <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 12 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="yuyu-glass-strong w-full max-w-lg rounded-3xl border p-7 space-y-6"
+        initial={{ opacity: 0, y: 40 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="yuyu-glass-strong w-full max-w-lg rounded-t-2xl sm:rounded-3xl border p-5 sm:p-7 space-y-5 sm:space-y-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-7"
       >
+        <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
         <div className="flex justify-between items-center">
-          <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+          <h3 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
             Sharh qoldirish
           </h3>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 text-slate-500 hover:bg-white/70 dark:hover:bg-slate-800 rounded-xl"
+            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-slate-500 hover:bg-white/70 dark:hover:bg-slate-800 rounded-xl"
           >
             <X size={18} />
           </button>
@@ -1368,7 +2111,7 @@ const ReviewModal: React.FC<{
                   playSound();
                   setRating(star);
                 }}
-                className="p-1"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center"
               >
                 <Star
                   size={28}
@@ -1386,7 +2129,7 @@ const ReviewModal: React.FC<{
             value={comment}
             onChange={(e) => setComment(e.target.value)}
             placeholder="Mahsulot sifati va yetkazib berish haqida yozing..."
-            className="w-full h-32 yuyu-glass-input border rounded-2xl p-4 text-sm outline-none focus:border-[#2563EB] resize-none"
+            className="w-full h-32 yuyu-glass-input border rounded-2xl p-4 text-base sm:text-sm outline-none focus:border-[#2563EB] resize-none"
           />
         </div>
 
@@ -1394,7 +2137,7 @@ const ReviewModal: React.FC<{
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2.5 rounded-xl border border-slate-200/80 dark:border-slate-700 text-sm font-semibold text-slate-600 dark:text-slate-300"
+            className="min-h-[44px] px-5 py-2.5 rounded-xl border border-slate-200/80 dark:border-slate-700 text-sm font-semibold text-slate-600 dark:text-slate-300"
           >
             Bekor qilish
           </button>
@@ -1403,7 +2146,7 @@ const ReviewModal: React.FC<{
             whileTap={{ scale: 0.96 }}
             onClick={handleSubmit}
             disabled={isSubmitting}
-            className="px-6 py-2.5 bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 text-white font-semibold rounded-xl flex items-center gap-2 text-sm disabled:opacity-50"
+            className="min-h-[44px] px-6 py-2.5 bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 text-white font-semibold rounded-xl flex items-center gap-2 text-sm disabled:opacity-50"
           >
             {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
             <span>Yuborish</span>

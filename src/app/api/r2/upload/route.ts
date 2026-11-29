@@ -105,9 +105,12 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const { compressImageBufferToWebp } = await import("@/lib/r2");
+    const compressed = await compressImageBufferToWebp(buffer, fileMime, 1200, 80);
+
     const uploaded = await uploadToR2({
-      buffer,
-      contentType: fileMime,
+      buffer: compressed.buffer,
+      contentType: compressed.contentType,
       folder,
       filename,
     });

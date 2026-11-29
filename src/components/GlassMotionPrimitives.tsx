@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import {
   motion,
   useMotionValue,
@@ -10,8 +10,9 @@ import {
 /**
  * Fixed full-viewport pastel luminous backdrop that makes frosted glass cards
  * come alive across every view in both Light and Dark themes.
+ * GPU-composited and memoized to prevent re-renders.
  */
-export const GlobalAmbientCanvas: React.FC = () => (
+export const GlobalAmbientCanvas: React.FC = React.memo(() => (
   <div
     className="fixed inset-0 -z-20 pointer-events-none overflow-hidden select-none bg-[#F7FAFF] dark:bg-[#070D1B] transition-colors duration-300"
     aria-hidden="true"
@@ -20,18 +21,19 @@ export const GlobalAmbientCanvas: React.FC = () => (
     <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(255,255,255,0.92),_rgba(241,245,255,0.6)_60%,_rgba(248,250,252,0.95))] dark:bg-[radial-gradient(ellipse_at_top,_rgba(15,29,58,0.85),_rgba(7,13,27,0.96)_65%)]" />
 
     {/* Soft Ice-Blue Floating Orb (Top-Left) */}
-    <div className="ambient-orb-a absolute -top-28 -left-24 w-[520px] h-[520px] rounded-full bg-sky-200/65 dark:bg-sky-600/20 blur-[90px]" />
+    <div className="ambient-orb-a absolute -top-28 -left-24 w-[420px] sm:w-[520px] h-[420px] sm:h-[520px] rounded-full bg-sky-200/65 dark:bg-sky-600/20 blur-[64px] sm:blur-[90px]" />
 
     {/* Warm Peach Floating Orb (Top-Right / Mid) */}
-    <div className="ambient-orb-b absolute top-[18%] -right-28 w-[500px] h-[500px] rounded-full bg-orange-200/55 dark:bg-indigo-600/18 blur-[95px]" />
+    <div className="ambient-orb-b absolute top-[18%] -right-28 w-[400px] sm:w-[500px] h-[400px] sm:h-[500px] rounded-full bg-orange-200/55 dark:bg-indigo-600/18 blur-[64px] sm:blur-[95px]" />
 
     {/* Light Lavender Floating Orb (Bottom-Left / Center) */}
-    <div className="ambient-orb-c absolute -bottom-32 left-[22%] w-[540px] h-[540px] rounded-full bg-violet-200/55 dark:bg-blue-700/18 blur-[100px]" />
+    <div className="ambient-orb-c hidden sm:block absolute -bottom-32 left-[22%] w-[540px] h-[540px] rounded-full bg-violet-200/55 dark:bg-blue-700/18 blur-[100px]" />
 
     {/* Mint-Ice Secondary Accent Orb (Bottom-Right) */}
-    <div className="ambient-orb-a absolute bottom-[8%] right-[12%] w-[360px] h-[360px] rounded-full bg-cyan-100/65 dark:bg-cyan-500/12 blur-[80px]" />
+    <div className="ambient-orb-a hidden sm:block absolute bottom-[8%] right-[12%] w-[360px] h-[360px] rounded-full bg-cyan-100/65 dark:bg-cyan-500/12 blur-[80px]" />
   </div>
-);
+));
+GlobalAmbientCanvas.displayName = 'GlobalAmbientCanvas';
 
 interface Tilt3DGlassCardProps {
   children: React.ReactNode;
@@ -46,7 +48,8 @@ interface Tilt3DGlassCardProps {
 
 /**
  * Interactive 3D perspective tilt frosted-glass card with dynamic soft light glare.
- * GPU-composited (transform + opacity only) and touch-friendly.
+ * GPU-composited (transform + opacity only). Automatically skips mouse-move spring
+ * overhead on touch devices and applies will-change only while actively hovered.
  */
 export const Tilt3DGlassCard: React.FC<Tilt3DGlassCardProps> = ({
   children,
@@ -60,6 +63,13 @@ export const Tilt3DGlassCard: React.FC<Tilt3DGlassCardProps> = ({
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const [isHovered, setIsHovered] = useState(false);
+  const [canHoverTilt, setCanHoverTilt] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      setCanHoverTilt(window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+    }
+  }, []);
 
   const rawX = useMotionValue(0);
   const rawY = useMotionValue(0);
@@ -77,11 +87,12 @@ export const Tilt3DGlassCard: React.FC<Tilt3DGlassCardProps> = ({
   );
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!canHoverTilt) return;
     const el = cardRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / rect.width;
-    const py = (e.clientY - rect.top) / rect.height;
+    const px = (e.clientX - rect.left) / Math.max(rect.width, 1);
+    const py = (e.clientY - rect.top) / Math.max(rect.height, 1);
     rawX.set(px - 0.5);
     rawY.set(py - 0.5);
     glareX.set(px * 100);
@@ -89,10 +100,12 @@ export const Tilt3DGlassCard: React.FC<Tilt3DGlassCardProps> = ({
   };
 
   const handleMouseEnter = () => {
+    if (!canHoverTilt) return;
     setIsHovered(true);
   };
 
   const handleMouseLeave = () => {
+    if (!canHoverTilt) return;
     setIsHovered(false);
     rawX.set(0);
     rawY.set(0);
@@ -101,33 +114,40 @@ export const Tilt3DGlassCard: React.FC<Tilt3DGlassCardProps> = ({
   };
 
   return (
-    <div style={{ perspective: 1100 }} className="h-full">
+    <div style={canHoverTilt ? { perspective: 1100 } : undefined} className="h-full">
       <motion.div
         ref={cardRef}
-        onMouseMove={handleMouseMove}
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
+        onMouseMove={canHoverTilt ? handleMouseMove : undefined}
+        onMouseEnter={canHoverTilt ? handleMouseEnter : undefined}
+        onMouseLeave={canHoverTilt ? handleMouseLeave : undefined}
         onClick={onClick}
         role={role}
         tabIndex={tabIndex}
         onKeyDown={onKeyDown}
-        style={{
-          rotateX,
-          rotateY,
-          transformStyle: 'preserve-3d'
-        }}
-        whileHover={{ y: -4, scale: 1.012 }}
+        style={
+          canHoverTilt
+            ? {
+                rotateX,
+                rotateY,
+                transformStyle: 'preserve-3d',
+                willChange: isHovered ? 'transform' : 'auto'
+              }
+            : undefined
+        }
+        whileHover={canHoverTilt ? { y: -4, scale: 1.012 } : undefined}
         whileTap={{ scale: 0.985 }}
         transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-        className={`relative h-full will-change-transform ${className}`}
+        className={`relative h-full ${className}`}
       >
         {children}
-        {glare && (
+        {glare && canHoverTilt && isHovered && (
           <motion.div
             aria-hidden="true"
             style={{ background: glareBg }}
-            animate={{ opacity: isHovered ? 1 : 0 }}
-            transition={{ duration: 0.2 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
             className="pointer-events-none absolute inset-0 rounded-[inherit] z-20 mix-blend-overlay dark:mix-blend-soft-light"
           />
         )}
@@ -137,27 +157,24 @@ export const Tilt3DGlassCard: React.FC<Tilt3DGlassCardProps> = ({
 };
 
 export const staggerContainerVariants = {
-  hidden: { opacity: 0 },
+  hidden: { opacity: 1 },
   visible: {
     opacity: 1,
     transition: {
-      staggerChildren: 0.045,
-      delayChildren: 0.03
+      staggerChildren: 0,
+      delayChildren: 0
     }
   }
 };
 
 export const staggerItemVariants = {
-  hidden: { opacity: 0, y: 18, scale: 0.975 },
+  hidden: { opacity: 0, y: 6 },
   visible: {
     opacity: 1,
     y: 0,
-    scale: 1,
     transition: {
-      type: 'spring' as const,
-      stiffness: 340,
-      damping: 26,
-      mass: 0.75
+      duration: 0.16,
+      ease: [0.16, 1, 0.3, 1] as const
     }
   }
 };
@@ -199,11 +216,11 @@ export const GlassReveal: React.FC<{
   delay?: number;
 }> = ({ children, className = '', delay = 0 }) => (
   <motion.div
-    initial={{ opacity: 0, y: 16, scale: 0.988 }}
-    animate={{ opacity: 1, y: 0, scale: 1 }}
+    initial={{ opacity: 0, y: 6 }}
+    animate={{ opacity: 1, y: 0 }}
     transition={{
-      duration: 0.36,
-      delay,
+      duration: 0.18,
+      delay: Math.min(delay, 0.05),
       ease: [0.16, 1, 0.3, 1]
     }}
     className={className}
@@ -213,22 +230,20 @@ export const GlassReveal: React.FC<{
 );
 
 export const pageTransitionVariants = {
-  initial: { opacity: 0, y: 14, scale: 0.992 },
+  initial: { opacity: 0, y: 6 },
   animate: {
     opacity: 1,
     y: 0,
-    scale: 1,
     transition: {
-      duration: 0.28,
+      duration: 0.16,
       ease: [0.16, 1, 0.3, 1] as const
     }
   },
   exit: {
     opacity: 0,
-    y: -10,
-    scale: 0.994,
+    y: -4,
     transition: {
-      duration: 0.16,
+      duration: 0.12,
       ease: [0.4, 0, 1, 1] as const
     }
   }

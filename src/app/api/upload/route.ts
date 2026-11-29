@@ -142,16 +142,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const fileName = buildSafeUniqueFileName(file.name, mimeType);
-    const buffer = Buffer.from(await file.arrayBuffer());
+    const rawBuffer = Buffer.from(await file.arrayBuffer());
+    const { compressImageBufferToWebp } = await import("@/lib/r2");
+    const compressed = await compressImageBufferToWebp(rawBuffer, mimeType, 1200, 80);
+    const fileName = buildSafeUniqueFileName(file.name, compressed.contentType);
 
     const s3 = getS3Client();
     await s3.send(
       new PutObjectCommand({
         Bucket: cfg.bucketName,
         Key: fileName,
-        Body: buffer,
-        ContentType: mimeType,
+        Body: compressed.buffer,
+        ContentType: compressed.contentType,
         CacheControl: "public, max-age=31536000, immutable",
       })
     );
@@ -164,8 +166,8 @@ export async function POST(request: NextRequest) {
       url,
       key: fileName,
       bucket: cfg.bucketName,
-      contentType: mimeType,
-      size: buffer.byteLength,
+      contentType: compressed.contentType,
+      size: compressed.buffer.byteLength,
     });
   } catch (err: any) {
     return NextResponse.json(

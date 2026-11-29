@@ -149,7 +149,7 @@ export const LandingThreeStage: React.FC<LandingThreeStageProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -529,7 +529,7 @@ export const LandingThreeStage: React.FC<LandingThreeStageProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
-      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     };
 
     let contextLost = false;
@@ -542,15 +542,17 @@ export const LandingThreeStage: React.FC<LandingThreeStageProps> = ({
     };
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
-    window.addEventListener('resize', handleResize);
+    window.addEventListener('resize', handleResize, { passive: true });
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-    // Animation loop (with software WebGL fenceSync pacing)
+    // Animation loop (with software WebGL fenceSync pacing & IntersectionObserver pause)
     const clock = new THREE.Clock();
     let frameId = 0;
     let timerId = 0;
     let disposed = false;
+    let isInViewport = true;
+    let isDocumentVisible = typeof document !== 'undefined' ? !document.hidden : true;
 
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -578,6 +580,10 @@ export const LandingThreeStage: React.FC<LandingThreeStageProps> = ({
 
     const tick = () => {
       if (disposed) return;
+      if (!isInViewport || !isDocumentVisible) {
+        frameId = 0;
+        return;
+      }
 
       const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = reducedMotionRef.current ? 0 : clock.getElapsedTime();
@@ -744,12 +750,56 @@ export const LandingThreeStage: React.FC<LandingThreeStageProps> = ({
       }
     };
 
+    const resumeLoopIfActive = () => {
+      if (disposed || !isInViewport || !isDocumentVisible) return;
+      if (!frameId && !timerId) {
+        clock.getDelta();
+        tick();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      isDocumentVisible = !document.hidden;
+      if (isDocumentVisible) {
+        resumeLoopIfActive();
+      } else {
+        window.cancelAnimationFrame(frameId);
+        window.clearTimeout(timerId);
+        frameId = 0;
+        timerId = 0;
+      }
+    };
+
+    let intersectionObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          isInViewport = entry.isIntersecting;
+          if (isInViewport) {
+            resumeLoopIfActive();
+          } else {
+            window.cancelAnimationFrame(frameId);
+            window.clearTimeout(timerId);
+            frameId = 0;
+            timerId = 0;
+          }
+        },
+        { threshold: 0.01 }
+      );
+      intersectionObserver.observe(container);
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     tick();
 
     return () => {
       disposed = true;
       window.cancelAnimationFrame(frameId);
       window.clearTimeout(timerId);
+      intersectionObserver?.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('resize', handleResize);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);

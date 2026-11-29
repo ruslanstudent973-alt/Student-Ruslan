@@ -34,9 +34,19 @@ import {
   Search
 } from 'lucide-react';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { LandingThreeStage as RawLandingThreeStage } from './LandingThreeStage';
 import { soundEngine } from '../utils/soundEngine';
 import { User, AdminDevice } from '../types';
-import { LandingThreeStage } from './LandingThreeStage';
+
+const LandingThreeStage: React.FC<React.ComponentProps<typeof RawLandingThreeStage>> = (props) => {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => setMounted(true), 60);
+    return () => window.clearTimeout(id);
+  }, []);
+  if (!mounted) return <div className="w-full h-full min-h-[320px]" />;
+  return <RawLandingThreeStage {...props} />;
+};
 import {
   UZ_REGIONS,
   extractLocalUzDigits,

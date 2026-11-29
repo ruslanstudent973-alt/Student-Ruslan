@@ -26,6 +26,7 @@ export interface IProductDocument {
   video?: string;
   videos?: string[];
   colorVariants?: IProductColorVariant[];
+  tags?: string[];
   sizes: string[];
   rating: number;
   salesCount: number;
@@ -123,6 +124,10 @@ const ProductSchema = new Schema<IProductDocument>(
       type: [ProductColorVariantSchema],
       default: [],
     },
+    tags: {
+      type: [String],
+      default: [],
+    },
     sizes: {
       type: [String],
       default: ["Standard"],
@@ -162,9 +167,9 @@ const ProductSchema = new Schema<IProductDocument>(
     flashSaleEnd: {
       type: Number,
     },
+    // Optional legacy field kept only for backward compatibility with older records; weight is managed strictly in Cargo
     weight: {
       type: Number,
-      default: 0.5,
       min: 0,
     },
     reviews: {
@@ -177,6 +182,12 @@ const ProductSchema = new Schema<IProductDocument>(
     collection: "products",
   }
 );
+
+ProductSchema.index({ category: 1, createdAt: -1 });
+ProductSchema.index({ createdAt: -1 });
+ProductSchema.index({ salesCount: -1 });
+ProductSchema.index({ pinduoduoPrice: 1 });
+ProductSchema.index({ isFlashSale: 1 });
 
 const ProductModel: Model<IProductDocument> =
   (mongoose.models.Product as Model<IProductDocument>) ||

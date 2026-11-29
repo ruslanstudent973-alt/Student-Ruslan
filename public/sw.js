@@ -1,6 +1,6 @@
 /* YuYu Shop Service Worker — PWA Installability & Live Web Push Notifications */
 
-const SW_VERSION = "yuyu-sw-v1";
+const SW_VERSION = "yuyu-sw-v2";
 const STATIC_CACHE = `${SW_VERSION}-static`;
 
 self.addEventListener("install", (event) => {
