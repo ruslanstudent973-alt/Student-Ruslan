@@ -3,7 +3,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { MotionConfig, AnimatePresence, motion } from 'framer-motion';
 import { Check, Ban, Bell, Sparkles, Star, ShieldCheck } from 'lucide-react';
-import { Product, View, User, Order, Banner, ProductVideo, CustomRequest, CargoStage } from './types';
+import {
+  Product, View, User, Order, Banner, ProductVideo, CustomRequest,
+  CargoStage, ProductBundle, SizeGuide, Review
+} from './types';
 import { getCargoStageMeta } from './lib/cargoStages';
 import { MARKUP_RATE, CURRENCY_RATE } from './constants';
 import { DesktopHeader, DesktopFooter, MobileBottomNav } from './components/YuyuPrimitives';
@@ -67,6 +70,11 @@ import {
   writeStoredAdminDeviceToken
 } from './utils/authHelpers';
 import { soundEngine } from './utils/soundEngine';
+import { AdminBundlesManager } from './components/FeatureBundlesSection';
+import { SizeGuideModal, AdminSizeGuidesManager } from './components/SizeGuideModal';
+import { FloatingCompareBar, CompareModal } from './components/RecentlyViewedAndCompare';
+import { OrderChatModal, AdminChatsView } from './components/OrderChatModal';
+import { AdminAnalyticsView } from './components/AdminAnalyticsView';
 
 // Higher-Order Component ('admin_only') protected Admin Panel views
 const ProtectedStatsView = withAdminOnly(StatsView, { permission: 'admin_only' });
@@ -78,6 +86,10 @@ const ProtectedAdminAddProductView = withAdminOnly(AdminAddProductView, { permis
 const ProtectedAdminPartnershipsView = withAdminOnly(AdminPartnershipsView, { permission: 'admin_only' });
 const ProtectedAdminSupportView = withAdminOnly(AdminSupportView, { permission: 'admin_only' });
 const ProtectedAdminVipManagementView = withAdminOnly(AdminVipManagementView, { permission: 'admin_only' });
+const ProtectedAdminBundlesView = withAdminOnly(AdminBundlesManager, { permission: 'admin_only' });
+const ProtectedAdminSizeGuidesView = withAdminOnly(AdminSizeGuidesManager, { permission: 'admin_only' });
+const ProtectedAdminChatsView = withAdminOnly(AdminChatsView, { permission: 'admin_only' });
+const ProtectedAdminAnalyticsView = withAdminOnly(AdminAnalyticsView, { permission: 'admin_only' });
 const ProtectedAdminCustomRequestsView = withAdminOnly(AdminCustomRequestsView, { permission: 'admin_only' });
 const ProtectedAdminAccessView = withAdminOnly(AdminAccessView, { permission: 'admin_only' });
 const ProtectedAdminSecurityView = withAdminOnly(AdminSecurityView, { permission: 'admin_only' });
@@ -255,6 +267,10 @@ const App: React.FC<{
     selectedColorImage?: string;
     quantity?: number;
     cartItemId?: string;
+    cartItemIds?: string[];
+    items?: any[];
+    bundleDiscount?: number;
+    bundleIds?: string[];
     auctionId?: string;
   } | null>(null);
   const [returnAfterAuthView, setReturnAfterAuthView] = useState<View | null>(null);
@@ -288,6 +304,91 @@ const App: React.FC<{
   const [isInitialLoaded, setIsInitialLoaded] = useState(initialProducts.length > 0);
   const [isVipModalOpen, setIsVipModalOpen] = useState(false);
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
+  const [bundles, setBundles] = useState<ProductBundle[]>([]);
+  const [sizeGuides, setSizeGuides] = useState<SizeGuide[]>([]);
+  const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>([]);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [sizeGuideCategory, setSizeGuideCategory] = useState<string | null>(null);
+  const [isCompareModalOpen, setIsCompareModalOpen] = useState(false);
+  const [activeChatOrder, setActiveChatOrder] = useState<Order | null>(null);
+  const [unreadChatCounts, setUnreadChatCounts] = useState<Record<string, number>>({});
+  const [unreadAdminChatsCount, setUnreadAdminChatsCount] = useState<number>(0);
+
+  const fetchBundles = useCallback(async () => {
+    try {
+      const res = await fetch('/api/bundles');
+      const data = await res.json();
+      if (res.ok && Array.isArray(data?.bundles)) setBundles(data.bundles);
+    } catch {}
+  }, []);
+
+  const fetchSizeGuides = useCallback(async () => {
+    try {
+      const res = await fetch('/api/size-guides');
+      const data = await res.json();
+      if (res.ok && Array.isArray(data?.sizeGuides)) setSizeGuides(data.sizeGuides);
+    } catch {}
+  }, []);
+
+  const fetchUnreadChats = useCallback(async () => {
+    if (!currentUser?.telegramId) return;
+    try {
+      const res = await fetch(
+        `/api/orders/unread-counts?userId=${encodeURIComponent(currentUser.telegramId)}`,
+        { headers: { 'x-user-id': currentUser.telegramId } }
+      );
+      const data = await res.json();
+      if (res.ok && data?.counts) setUnreadChatCounts(data.counts);
+    } catch {}
+    const adminToken = readStoredAdminDeviceToken();
+    if (adminToken) {
+      try {
+        const res = await fetch('/api/orders/unread-counts?scope=admin', {
+          headers: { 'x-admin-device-token': adminToken }
+        });
+        const data = await res.json();
+        if (res.ok) setUnreadAdminChatsCount(Number(data?.totalUnread) || 0);
+      } catch {}
+    }
+  }, [currentUser?.telegramId]);
+
+  // Hydrate recently viewed & compare IDs from localStorage
+  useEffect(() => {
+    try {
+      const rv = JSON.parse(localStorage.getItem('yuyu_recently_viewed') || '[]');
+      if (Array.isArray(rv)) setRecentlyViewedIds(rv.slice(0, 20));
+      const cp = JSON.parse(localStorage.getItem('yuyu_compare_ids') || '[]');
+      if (Array.isArray(cp)) setCompareIds(cp.slice(0, 4));
+    } catch {}
+    fetchBundles();
+    fetchSizeGuides();
+  }, [fetchBundles, fetchSizeGuides]);
+
+  // Record recently viewed product & sync preferences
+  useEffect(() => {
+    if (!selectedProduct?.id) return;
+    setRecentlyViewedIds((prev) => {
+      const next = [selectedProduct.id, ...prev.filter((id) => id !== selectedProduct.id)].slice(0, 20);
+      try {
+        localStorage.setItem('yuyu_recently_viewed', JSON.stringify(next));
+      } catch {}
+      if (currentUser?.telegramId) {
+        fetch('/api/user/preferences', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-id': currentUser.telegramId },
+          body: JSON.stringify({ userId: currentUser.telegramId, recentlyViewed: next })
+        }).catch(() => {});
+      }
+      return next;
+    });
+  }, [selectedProduct?.id, currentUser?.telegramId]);
+
+  useEffect(() => {
+    if (!currentUser?.telegramId) return;
+    fetchUnreadChats();
+    const timer = window.setInterval(fetchUnreadChats, 30000);
+    return () => window.clearInterval(timer);
+  }, [currentUser?.telegramId, fetchUnreadChats]);
 
   const t = translations.uz;
 
@@ -298,6 +399,36 @@ const App: React.FC<{
       setNotifications((prev) => prev.filter((n) => n.id !== id));
     }, 3000);
   }, []);
+
+  const toggleCompare = useCallback(
+    (productId: string) => {
+      setCompareIds((prev) => {
+        let next: string[];
+        if (prev.includes(productId)) {
+          next = prev.filter((id) => id !== productId);
+          notify("Solishtirishdan olib tashlandi", 'info');
+        } else if (prev.length >= 4) {
+          notify("Ko'pi bilan 4 ta mahsulotni solishtirish mumkin", 'info');
+          return prev;
+        } else {
+          next = [...prev, productId];
+          notify("Solishtirishga qo'shildi", 'success');
+        }
+        try {
+          localStorage.setItem('yuyu_compare_ids', JSON.stringify(next));
+        } catch {}
+        if (currentUser?.telegramId) {
+          fetch('/api/user/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-user-id': currentUser.telegramId },
+            body: JSON.stringify({ userId: currentUser.telegramId, compareIds: next })
+          }).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [currentUser?.telegramId, notify]
+  );
 
   const toggleSound = () => {
     const next = !soundEnabled;
@@ -682,8 +813,13 @@ const App: React.FC<{
       selectedImage,
       selectedColorImage,
       quantity = 1,
-      cartItemId
+      cartItemId,
+      cartItemIds,
+      items: multiItems,
+      bundleDiscount = 0,
+      bundleIds = []
     } = pendingOrderData;
+    const isMultiOrder = Array.isArray(multiItems) && multiItems.length > 1;
     const safeQty = Math.max(1, Math.round(quantity || 1));
     const resolvedSize = selectedSize || size || 'Standard';
     const resolvedImage =
@@ -696,27 +832,52 @@ const App: React.FC<{
         ? finalPrice
         : Math.round(product.pinduoduoPrice * MARKUP_RATE * CURRENCY_RATE * safeQty);
 
+    const orderItems = isMultiOrder
+      ? multiItems.map((it: any) => {
+          const itQty = Math.max(1, Math.round(it.quantity || 1));
+          const itImg =
+            it.selectedImage || it.selectedColorImage || it.product?.images?.[0] || '';
+          const itSize = it.selectedSize || it.size || 'Standard';
+          const itPrice = Math.round(
+            (it.product?.pinduoduoPrice || 0) * MARKUP_RATE * CURRENCY_RATE * itQty
+          );
+          return {
+            productId: it.product?.id || '',
+            productName: it.product?.name || 'Mahsulot',
+            quantity: itQty,
+            price: itPrice,
+            selectedImage: itImg || undefined,
+            selectedColorImage: itImg || undefined,
+            selectedSize: itSize
+          };
+        })
+      : [
+          {
+            productId: product.id,
+            productName: product.name,
+            quantity: safeQty,
+            price: actualPrice,
+            selectedImage: resolvedImage || undefined,
+            selectedColorImage: resolvedImage || undefined,
+            selectedSize: resolvedSize
+          }
+        ];
+
     const newOrder: Order = {
       id: 'YUYU-' + Date.now().toString().slice(-6),
       userId: currentUser.telegramId,
       username: currentUser.username,
       productId: product.id,
-      productName: safeQty > 1 ? `${product.name} (${safeQty} dona)` : product.name,
+      productName: isMultiOrder
+        ? `${product.name} va yana ${multiItems.length - 1} ta`
+        : safeQty > 1
+        ? `${product.name} (${safeQty} dona)`
+        : product.name,
       size: resolvedSize,
       selectedSize: resolvedSize,
       selectedImage: resolvedImage || undefined,
       selectedColorImage: resolvedImage || undefined,
-      items: [
-        {
-          productId: product.id,
-          productName: product.name,
-          quantity: safeQty,
-          price: actualPrice,
-          selectedImage: resolvedImage || undefined,
-          selectedColorImage: resolvedImage || undefined,
-          selectedSize: resolvedSize
-        }
-      ],
+      items: orderItems,
       price: actualPrice,
       status: 'verifying',
       date: new Date().toLocaleDateString(),
@@ -724,6 +885,8 @@ const App: React.FC<{
       receiptImage,
       address,
       cashbackUsed: Math.max(0, Math.round(cashbackUsed || 0)),
+      bundleDiscount: Math.max(0, Math.round(bundleDiscount || 0)),
+      bundleIds: Array.isArray(bundleIds) ? bundleIds : [],
       referredBy: getStoredAffiliateRef() || undefined
     };
 
@@ -743,7 +906,11 @@ const App: React.FC<{
         });
       }
 
-      if (cartItemId) {
+      if (Array.isArray(cartItemIds) && cartItemIds.length > 0) {
+        const remainingCart = cart.filter((item) => !cartItemIds.includes(item.id));
+        setCart(remainingCart);
+        syncCartToMongo(remainingCart);
+      } else if (cartItemId) {
         const remainingCart = cart.filter((item) => item.id !== cartItemId);
         setCart(remainingCart);
         syncCartToMongo(remainingCart);
@@ -1011,6 +1178,25 @@ const App: React.FC<{
     setCart(updated);
     syncCartToMongo(updated);
     notify("Savatdan olib tashlandi", 'info');
+  };
+
+  const updateCartItemQuantity = (id: string, delta: number) => {
+    const updated = cart.map((item) => {
+      if (item.id !== id) return item;
+      const nextQty = Math.min(20, Math.max(1, (item.quantity || 1) + delta));
+      return { ...item, quantity: nextQty };
+    });
+    setCart(updated);
+    syncCartToMongo(updated);
+  };
+
+  const addBundleToCart = (
+    bundleItems: Array<{ product: Product; size: string; selectedImage: string }>
+  ) => {
+    bundleItems.forEach((bi) => {
+      addToCart(bi.product, bi.size, 1, bi.selectedImage);
+    });
+    notify(`To'plam (${bundleItems.length} ta mahsulot) savatga qo'shildi`, 'success');
   };
 
   const navigate = (view: View) => {
@@ -1348,6 +1534,44 @@ const App: React.FC<{
             notify={notify}
             safeFetchJSON={safeFetchJSON}
             onOpenVipModal={() => setIsVipModalOpen(true)}
+            allProducts={allProducts}
+            bundles={bundles}
+            recentlyViewedIds={recentlyViewedIds}
+            compareIds={compareIds}
+            onToggleCompare={toggleCompare}
+            onOpenSizeGuide={(cat) => setSizeGuideCategory(cat)}
+            onAddBundleToCart={addBundleToCart}
+            onProductClick={(p) => {
+              playClickSound();
+              setSelectedProduct(p);
+              navigate('detail');
+            }}
+            onReviewAdded={(pid, review: Review, newRating) => {
+              setAllProducts((prev) =>
+                prev.map((p) =>
+                  p.id === pid
+                    ? {
+                        ...p,
+                        rating: newRating ?? p.rating,
+                        reviews: [review, ...(Array.isArray(p.reviews) ? p.reviews : [])]
+                      }
+                    : p
+                )
+              );
+              setSelectedProduct((prev) =>
+                prev && prev.id === pid
+                  ? {
+                      ...prev,
+                      rating: newRating ?? prev.rating,
+                      reviews: [review, ...(Array.isArray(prev.reviews) ? prev.reviews : [])]
+                    }
+                  : prev
+              );
+            }}
+            onRequireAuth={() => {
+              setReturnAfterAuthView('detail');
+              navigate('auth');
+            }}
           />
         )}
 
@@ -1356,7 +1580,9 @@ const App: React.FC<{
             t={t}
             cart={cart}
             products={allProducts}
+            bundles={bundles}
             onRemove={removeFromCart}
+            onUpdateQuantity={updateCartItemQuantity}
             onCheckout={(item) => {
               playClickSound();
               const resolvedImg =
@@ -1369,6 +1595,26 @@ const App: React.FC<{
                 selectedColorImage: resolvedImg,
                 quantity: item.quantity || 1,
                 cartItemId: item.id
+              });
+              navigate('payment');
+            }}
+            onCheckoutMultiple={(selectedItems, bundleDiscount, bundleIds) => {
+              if (!selectedItems.length) return;
+              playClickSound();
+              const first = selectedItems[0];
+              const resolvedImg =
+                first.selectedImage || first.selectedColorImage || first.product?.images?.[0];
+              setPendingOrderData({
+                product: first.product,
+                size: first.selectedSize || first.size,
+                selectedSize: first.selectedSize || first.size,
+                selectedImage: resolvedImg,
+                selectedColorImage: resolvedImg,
+                quantity: first.quantity || 1,
+                cartItemIds: selectedItems.map((it) => it.id),
+                items: selectedItems,
+                bundleDiscount,
+                bundleIds
               });
               navigate('payment');
             }}
@@ -1393,6 +1639,8 @@ const App: React.FC<{
             selectedSize={pendingOrderData.selectedSize || pendingOrderData.size}
             selectedImage={pendingOrderData.selectedImage}
             selectedColorImage={pendingOrderData.selectedColorImage}
+            items={pendingOrderData.items}
+            bundleDiscount={pendingOrderData.bundleDiscount}
             promoCodes={promoCodes}
             currentUser={currentUser}
             storeConfig={storeConfig}
@@ -1400,7 +1648,13 @@ const App: React.FC<{
               playClickSound();
               processPayment(r, addr, finalPrice, usedPromo, cashbackUsed);
             }}
-            onBack={() => navigate(pendingOrderData.cartItemId ? 'cart' : 'detail')}
+            onBack={() =>
+              navigate(
+                pendingOrderData.cartItemId || (pendingOrderData.cartItemIds?.length || 0) > 0
+                  ? 'cart'
+                  : 'detail'
+              )
+            }
             playSound={playClickSound}
             notify={notify}
           />
@@ -1427,6 +1681,8 @@ const App: React.FC<{
             safeFetchJSON={safeFetchJSON}
             onRefreshOrders={() => fetchData(currentUser.telegramId)}
             onPayCargo={handlePayCargo}
+            onOpenOrderChat={(o) => setActiveChatOrder(o)}
+            unreadChatCounts={unreadChatCounts}
             playSound={playClickSound}
           />
         )}
@@ -1473,6 +1729,7 @@ const App: React.FC<{
             pendingResaleCount={pendingResaleCount}
             pendingAffiliatePayoutsCount={pendingAffiliatePayoutsCount}
             securityAttacks24h={securityAttacks24h}
+            unreadAdminChatsCount={unreadAdminChatsCount}
           />
         )}
 
@@ -1542,6 +1799,45 @@ const App: React.FC<{
             onBack={() => navigate('profile')}
             onUnauthorizedBack={() => navigate('profile')}
             playSound={playClickSound}
+          />
+        )}
+
+        {currentView === 'admin_bundles' && (
+          <ProtectedAdminBundlesView
+            products={allProducts}
+            bundles={bundles}
+            onRefresh={fetchBundles}
+            onBack={() => navigate('profile')}
+            onUnauthorizedBack={() => navigate('profile')}
+            notify={notify}
+          />
+        )}
+
+        {currentView === 'admin_size_guides' && (
+          <ProtectedAdminSizeGuidesView
+            categories={Array.from(new Set(allProducts.map((p) => p.category).filter(Boolean)))}
+            sizeGuides={sizeGuides}
+            onRefresh={fetchSizeGuides}
+            onBack={() => navigate('profile')}
+            onUnauthorizedBack={() => navigate('profile')}
+            notify={notify}
+          />
+        )}
+
+        {currentView === 'admin_chats' && (
+          <ProtectedAdminChatsView
+            currentUser={currentUser}
+            onBack={() => navigate('profile')}
+            onUnauthorizedBack={() => navigate('profile')}
+            notify={notify}
+          />
+        )}
+
+        {currentView === 'admin_analytics' && (
+          <ProtectedAdminAnalyticsView
+            onBack={() => navigate('profile')}
+            onUnauthorizedBack={() => navigate('profile')}
+            notify={notify}
           />
         )}
 
@@ -1841,6 +2137,45 @@ const App: React.FC<{
           navigate('detail');
         }}
         playSound={playClickSound}
+      />
+      <FloatingCompareBar
+        compareIds={compareIds}
+        products={allProducts}
+        onOpenCompare={() => setIsCompareModalOpen(true)}
+        onClear={() => {
+          setCompareIds([]);
+          try {
+            localStorage.removeItem('yuyu_compare_ids');
+          } catch {}
+        }}
+      />
+      <CompareModal
+        isOpen={isCompareModalOpen}
+        onClose={() => setIsCompareModalOpen(false)}
+        compareIds={compareIds}
+        products={allProducts}
+        currentUser={currentUser}
+        onRemove={(pid) => toggleCompare(pid)}
+        onProductClick={(p) => {
+          playClickSound();
+          setSelectedProduct(p);
+          navigate('detail');
+        }}
+      />
+      <SizeGuideModal
+        isOpen={sizeGuideCategory !== null}
+        onClose={() => setSizeGuideCategory(null)}
+        category={sizeGuideCategory || ''}
+        sizeGuides={sizeGuides}
+      />
+      <OrderChatModal
+        order={activeChatOrder}
+        currentUser={currentUser}
+        onClose={() => setActiveChatOrder(null)}
+        onMessagesRead={(oid) => {
+          setUnreadChatCounts((prev) => ({ ...prev, [oid]: 0 }));
+        }}
+        notify={notify}
       />
       <SmartPwaManager currentUser={currentUser} notify={notify} />
       <ToastStack notifications={notifications} />

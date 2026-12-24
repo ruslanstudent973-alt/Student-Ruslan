@@ -26,7 +26,11 @@ export const ADMIN_ONLY_VIEWS: ReadonlySet<View> = new Set<View>([
   'admin_auctions',
   'admin_seller_payouts',
   'admin_access',
-  'admin_security'
+  'admin_security',
+  'admin_bundles',
+  'admin_size_guides',
+  'admin_chats',
+  'admin_analytics'
 ]);
 
 interface AdminAccessContextValue {

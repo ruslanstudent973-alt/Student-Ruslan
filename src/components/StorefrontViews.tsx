@@ -3,9 +3,9 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Star, ChevronLeft, ChevronRight, MessageCircle, Send, X, ShieldCheck,
   Package, Truck, Zap, CreditCard, Loader2, Play, PlusCircle, Share2, Heart,
-  SlidersHorizontal, ArrowRight, Check, CheckCircle2, RotateCcw, Crown, Lock, Gavel
+  SlidersHorizontal, ArrowRight, Check, CheckCircle2, RotateCcw, Crown, Lock, Gavel, Ruler, Scale
 } from 'lucide-react';
-import { Product, Banner, View, User } from '../types';
+import { Product, Banner, View, User, ProductBundle, Review } from '../types';
 import { MARKUP_RATE, CURRENCY_RATE } from '../constants';
 import {
   YuyuMonogram, SafeImage, ProductCard, ProductCardSkeleton, YUYU_HERO_IMAGE
@@ -17,6 +17,9 @@ import { CartRecommendationsSection } from './CartRecommendationsSection';
 import { PhotoSourcingBanner } from './CustomRequestComponents';
 import { getEffectiveVipStatus } from '../utils/vip';
 import { ProductAiAdvisor } from './AiAssistantViews';
+import { ProductBundlesShelf } from './FeatureBundlesSection';
+import { PhotoReviewsSection } from './PhotoReviewsSection';
+import { RecentlyViewedShelf } from './RecentlyViewedAndCompare';
 
 export { AuthView } from './AuthView';
 
@@ -1301,6 +1304,16 @@ export const DetailView: React.FC<{
   notify: (msg: string, type?: 'success' | 'error' | 'info') => void;
   safeFetchJSON: (url: string, options?: RequestInit) => Promise<any>;
   onOpenVipModal?: () => void;
+  allProducts?: Product[];
+  bundles?: ProductBundle[];
+  recentlyViewedIds?: string[];
+  compareIds?: string[];
+  onToggleCompare?: (productId: string) => void;
+  onOpenSizeGuide?: (category: string) => void;
+  onAddBundleToCart?: (items: Array<{ product: Product; size: string; selectedImage: string }>) => void;
+  onProductClick?: (product: Product) => void;
+  onReviewAdded?: (productId: string, review: Review, newRating?: number) => void;
+  onRequireAuth?: () => void;
 }> = ({
   t,
   product,
@@ -1314,7 +1327,17 @@ export const DetailView: React.FC<{
   fetchData,
   notify,
   safeFetchJSON,
-  onOpenVipModal
+  onOpenVipModal,
+  allProducts = [],
+  bundles = [],
+  recentlyViewedIds = [],
+  compareIds = [],
+  onToggleCompare,
+  onOpenSizeGuide,
+  onAddBundleToCart,
+  onProductClick,
+  onReviewAdded,
+  onRequireAuth
 }) => {
   const selectableImages = useMemo(() => {
     const base = Array.isArray(product.images)
@@ -1770,12 +1793,43 @@ export const DetailView: React.FC<{
 
           {/* Frosted Glassmorphic Size Selector */}
           <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between text-xs gap-2">
               <span className="font-semibold text-slate-700 dark:text-slate-300">
                 {t.size}:{' '}
                 <span className="text-[#0F294A] dark:text-blue-400 font-bold">{selectedSize}</span>
               </span>
-              <span className="text-slate-500 font-mono">{selectedSize}</span>
+              <div className="flex items-center gap-3">
+                {onToggleCompare && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound();
+                      onToggleCompare(product.id);
+                    }}
+                    className={`inline-flex items-center gap-1 font-semibold transition-colors ${
+                      compareIds.includes(product.id)
+                        ? 'text-blue-600 dark:text-blue-400'
+                        : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Scale size={13} />
+                    <span>{compareIds.includes(product.id) ? 'Solishtirishda' : 'Solishtirish'}</span>
+                  </button>
+                )}
+                {onOpenSizeGuide && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound();
+                      onOpenSizeGuide(product.category);
+                    }}
+                    className="inline-flex items-center gap-1 font-semibold text-[#0F294A] dark:text-blue-400 hover:underline"
+                  >
+                    <Ruler size={13} />
+                    <span>O'lcham jadvali</span>
+                  </button>
+                )}
+              </div>
             </div>
             <div className="flex flex-wrap gap-2">
               {availableSizes.map((s) => {
@@ -2027,12 +2081,41 @@ export const DetailView: React.FC<{
         safeFetchJSON={safeFetchJSON}
       />
 
-      {/* Customer Reviews Section */}
-      <ReviewsSection
-        reviews={product.reviews}
-        onWriteReview={() => setIsReviewModalOpen(true)}
-        playSound={playSound}
+      {/* Discounted Product Bundles Shelf */}
+      {onAddBundleToCart && onProductClick && bundles.length > 0 && (
+        <ProductBundlesShelf
+          currentProduct={product}
+          products={allProducts}
+          bundles={bundles}
+          currentUser={currentUser}
+          onAddBundleToCart={onAddBundleToCart}
+          onProductClick={onProductClick}
+          playSound={playSound}
+        />
+      )}
+
+      {/* Photo Customer Reviews Section */}
+      <PhotoReviewsSection
+        product={product}
+        currentUser={currentUser}
+        onReviewAdded={(pid, review, newRating) => {
+          onReviewAdded?.(pid, review, newRating);
+          fetchData();
+        }}
+        onRequireAuth={() => onRequireAuth?.()}
+        notify={notify}
       />
+
+      {/* Recently Viewed Shelf */}
+      {onProductClick && recentlyViewedIds.length > 0 && (
+        <RecentlyViewedShelf
+          productIds={recentlyViewedIds}
+          products={allProducts}
+          excludeId={product.id}
+          currentUser={currentUser}
+          onProductClick={onProductClick}
+        />
+      )}
 
       <ReviewModal
         isOpen={isReviewModalOpen}

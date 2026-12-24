@@ -2,10 +2,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   ShoppingCart, ChevronLeft, Trash2, CreditCard, Package, Truck, MapPin,
   Copy, UploadCloud, ShieldCheck, Loader2, Check, Receipt, Clock, CheckCircle2, ArrowRight,
-  Crown, Wallet, Zap, XCircle, RefreshCw, AlertCircle, X, Upload, ZoomIn
+  Crown, Wallet, Zap, XCircle, RefreshCw, AlertCircle, X, Upload, ZoomIn, MessageSquare, Minus, Plus
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Order, Product, User, View, ResaleListing } from '../types';
+import { Order, Product, ProductBundle, User, View, ResaleListing } from '../types';
 import {
   MARKUP_RATE, CURRENCY_RATE, CARD_NUMBER, CARD_OWNER,
   DELIVERY_RATES, PICKUP_ADDRESS, USD_RATE, CARGO_RATE_USD
@@ -23,13 +23,17 @@ import {
 import { StaggerGrid, StaggerItem, GlassReveal } from './GlassMotionPrimitives';
 import { uploadMediaSmart } from '../utils/r2MediaUpload';
 import { LiveCargoTracker } from './LiveCargoTracker';
+import { calculateCartBundlesSavings } from './FeatureBundlesSection';
 
 export const CartView: React.FC<{
   t: any;
   cart: any[];
   products: Product[];
+  bundles?: ProductBundle[];
   onRemove: (id: string) => void;
+  onUpdateQuantity?: (id: string, delta: number) => void;
   onCheckout: (item: any) => void;
+  onCheckoutMultiple?: (items: any[], bundleDiscount: number, bundleIds: string[]) => void;
   onProductClick: (product: Product) => void;
   onAddToCart: (
     product: Product,
@@ -45,8 +49,11 @@ export const CartView: React.FC<{
   t,
   cart,
   products,
+  bundles = [],
   onRemove,
+  onUpdateQuantity,
   onCheckout,
+  onCheckoutMultiple,
   onProductClick,
   onAddToCart,
   onBack,
@@ -54,11 +61,38 @@ export const CartView: React.FC<{
   currentUser,
   onOpenVipModal
 }) => {
-  const total = cart.reduce(
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => cart.map((c) => c.id));
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      const valid = prev.filter((id) => cart.some((c) => c.id === id));
+      if (valid.length === 0 && cart.length > 0) return cart.map((c) => c.id);
+      return valid;
+    });
+  }, [cart.length]);
+
+  const selectedItems = cart.filter((c) => selectedIds.includes(c.id));
+  const allSelected = cart.length > 0 && selectedItems.length === cart.length;
+
+  const subtotal = selectedItems.reduce(
     (acc: number, item: any) =>
       acc + getEffectiveProductPriceUzs(item.product, currentUser) * (item.quantity || 1),
     0
   );
+  const bundleCalc = calculateCartBundlesSavings(selectedItems, bundles, currentUser);
+  const total = Math.max(0, subtotal - bundleCalc.totalDiscount);
+
+  const toggleAll = () => {
+    playSound();
+    setSelectedIds(allSelected ? [] : cart.map((c) => c.id));
+  };
+
+  const toggleItem = (id: string) => {
+    playSound();
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
 
   return (
     <div className="space-y-6 md:space-y-8">
@@ -68,7 +102,7 @@ export const CartView: React.FC<{
             {t.cart}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 tabular-nums">
-            Savatda {cart.length} ta mahsulot mavjud
+            Savatda {cart.length} ta mahsulot · {selectedItems.length} ta tanlangan
           </p>
         </div>
         <motion.button
@@ -125,6 +159,24 @@ export const CartView: React.FC<{
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-start">
             {/* Itemized List */}
             <div className="lg:col-span-8 space-y-3 sm:space-y-4">
+              <div className="flex items-center justify-between px-1">
+                <button
+                  type="button"
+                  onClick={toggleAll}
+                  className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  <span
+                    className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
+                      allSelected
+                        ? 'bg-[#0F294A] dark:bg-blue-600 border-transparent text-white'
+                        : 'border-slate-300 dark:border-slate-600 bg-white/70 dark:bg-slate-800'
+                    }`}
+                  >
+                    {allSelected && <Check size={12} strokeWidth={3} />}
+                  </span>
+                  <span>Hammasini tanlash ({cart.length})</span>
+                </button>
+              </div>
               <AnimatePresence mode="popLayout">
                 {cart.map((item: any) => {
                   const regularPrice = getRegularPriceUzs(item.product);
@@ -133,6 +185,7 @@ export const CartView: React.FC<{
                   const resolvedThumb =
                     item.selectedImage || item.selectedColorImage || item.product.images?.[0];
                   const resolvedSize = item.selectedSize || item.size || 'Standard';
+                  const isChecked = selectedIds.includes(item.id);
                   return (
                     <motion.div
                       key={item.id}
@@ -142,9 +195,25 @@ export const CartView: React.FC<{
                       exit={{ opacity: 0, x: -32, scale: 0.95 }}
                       transition={{ type: 'spring', stiffness: 360, damping: 28 }}
                       whileHover={{ y: -2 }}
-                      className="yuyu-glass p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl flex flex-col sm:flex-row sm:items-center gap-3.5 sm:gap-5"
+                      className={`yuyu-glass p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl flex flex-col sm:flex-row sm:items-center gap-3.5 sm:gap-5 border transition-colors ${
+                        isChecked
+                          ? 'border-blue-500/40'
+                          : 'border-transparent opacity-80'
+                      }`}
                     >
-                      <div className="flex items-center gap-3.5 flex-1 min-w-0">
+                      <div className="flex items-center gap-3 flex-1 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleItem(item.id)}
+                          aria-label="Tanlash"
+                          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                            isChecked
+                              ? 'bg-[#0F294A] dark:bg-blue-600 border-transparent text-white'
+                              : 'border-slate-300 dark:border-slate-600 bg-white/70 dark:bg-slate-800'
+                          }`}
+                        >
+                          {isChecked && <Check size={12} strokeWidth={3} />}
+                        </button>
                         <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl sm:rounded-2xl bg-white/75 dark:bg-slate-800/75 border border-white/80 dark:border-slate-700/60 p-1.5 sm:p-2 shrink-0 flex items-center justify-center overflow-hidden">
                           <SafeImage
                             src={resolvedThumb}
@@ -155,16 +224,13 @@ export const CartView: React.FC<{
                         <div className="flex-1 min-w-0 space-y-1">
                           <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
                             {item.product.category}
-                            {(item.quantity || 1) > 1 ? ` · ${item.quantity} dona` : ''}
                           </p>
                           <h3 className="font-display font-semibold text-sm sm:text-base text-slate-900 dark:text-white line-clamp-2 sm:truncate">
                             {item.product.name}
                           </h3>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-[10px] sm:text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                              <span>Razmer: {resolvedSize}</span>
-                            </span>
-                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                            Razmer: {resolvedSize}
+                          </p>
                           <div className="flex flex-wrap items-center gap-2 pt-0.5">
                             {hasVipDiscount && (
                               <span className="font-mono tabular-nums text-xs text-slate-400 line-through">
@@ -175,27 +241,44 @@ export const CartView: React.FC<{
                               {(itemPrice * (item.quantity || 1)).toLocaleString()} so'm
                             </p>
                             {hasVipDiscount && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/40 text-amber-600 dark:text-amber-300 text-[10px] font-mono font-bold">
+                              <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-300 text-[10px] font-mono font-bold">
                                 <Crown size={10} />
-                                <span>VIP narx</span>
+                                <span>VIP</span>
                               </span>
                             )}
                           </div>
                         </div>
                       </div>
-                      <div className="flex items-center justify-end gap-2 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-slate-200/60 dark:border-slate-800/60 shrink-0">
-                        <motion.button
-                          type="button"
-                          whileHover={{ scale: 1.03 }}
-                          whileTap={{ scale: 0.96 }}
-                          onClick={() => {
-                            playSound();
-                            onCheckout(item);
-                          }}
-                          className="flex-1 sm:flex-initial min-h-[42px] px-4 py-2.5 rounded-xl bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 text-white text-xs font-semibold transition-colors whitespace-nowrap shadow-md shadow-blue-950/15"
-                        >
-                          Rasmiylashtirish
-                        </motion.button>
+                      <div className="flex items-center justify-between sm:justify-end gap-2 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-slate-200/60 dark:border-slate-800/60 shrink-0">
+                        {onUpdateQuantity && (
+                          <div className="inline-flex items-center rounded-xl bg-white/75 dark:bg-slate-800/75 border border-slate-200/80 dark:border-slate-700 overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playSound();
+                                onUpdateQuantity(item.id, -1);
+                              }}
+                              aria-label="Kamaytirish"
+                              className="w-8 h-9 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+                            >
+                              <Minus size={13} />
+                            </button>
+                            <span className="w-8 text-center text-xs font-mono tabular-nums font-bold text-slate-900 dark:text-white">
+                              {item.quantity || 1}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playSound();
+                                onUpdateQuantity(item.id, 1);
+                              }}
+                              aria-label="Ko'paytirish"
+                              className="w-8 h-9 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+                            >
+                              <Plus size={13} />
+                            </button>
+                          </div>
+                        )}
                         <motion.button
                           type="button"
                           whileHover={{ scale: 1.06 }}
@@ -205,7 +288,7 @@ export const CartView: React.FC<{
                             onRemove(item.id);
                           }}
                           aria-label="O'chirish"
-                          className="min-w-[42px] min-h-[42px] p-2.5 rounded-xl yuyu-glass-subtle flex items-center justify-center text-slate-500 hover:text-red-600 hover:border-red-300/70 dark:hover:border-red-900/60 transition-colors"
+                          className="min-w-[40px] min-h-[40px] p-2 rounded-xl yuyu-glass-subtle flex items-center justify-center text-slate-500 hover:text-red-600 transition-colors"
                         >
                           <Trash2 size={16} />
                         </motion.button>
@@ -223,32 +306,58 @@ export const CartView: React.FC<{
               </h2>
               <div className="space-y-3 text-sm border-y border-slate-200/60 dark:border-slate-700/60 py-3.5 sm:py-4">
                 <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                  <span>Mahsulotlar soni</span>
+                  <span>Tanlangan mahsulotlar</span>
                   <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-white">
-                    {cart.length} ta
+                    {selectedItems.length} ta
                   </span>
                 </div>
                 <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                  <span>{t.total}</span>
+                  <span>Oraliq summa</span>
+                  <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-white">
+                    {subtotal.toLocaleString()} so'm
+                  </span>
+                </div>
+                {bundleCalc.totalDiscount > 0 && (
+                  <div className="flex justify-between text-emerald-700 dark:text-emerald-400 font-medium">
+                    <span>To'plam chegirmasi</span>
+                    <span className="font-mono tabular-nums font-semibold">
+                      -{bundleCalc.totalDiscount.toLocaleString()} so'm
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between items-baseline text-slate-600 dark:text-slate-400 pt-1">
+                  <span className="font-semibold text-slate-900 dark:text-white">{t.total}</span>
                   <span className="font-mono tabular-nums text-lg sm:text-xl font-bold text-[#0F294A] dark:text-blue-400">
                     {total.toLocaleString()} so'm
                   </span>
                 </div>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Har bir mahsulot alohida buyurtma sifatida rasmiylashtiriladi va trek raqami biriktiriladi.
+                Tanlangan barcha mahsulotlar bitta buyurtma va bitta to'lov cheki bilan rasmiylashtiriladi. Kargo haqi yetib kelganda alohida hisoblanadi.
               </p>
               <motion.button
                 type="button"
+                disabled={selectedItems.length === 0}
                 whileHover={{ y: -2, scale: 1.01 }}
                 whileTap={{ scale: 0.98 }}
                 onClick={() => {
+                  if (selectedItems.length === 0) return;
                   playSound();
-                  onCheckout(cart[0]);
+                  if (onCheckoutMultiple) {
+                    onCheckoutMultiple(
+                      selectedItems,
+                      bundleCalc.totalDiscount,
+                      bundleCalc.appliedBundles.map((a) => a.bundle.id)
+                    );
+                  } else {
+                    onCheckout(selectedItems[0]);
+                  }
                 }}
-                className="w-full min-h-[46px] py-3.5 px-5 bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 text-white font-semibold rounded-xl text-sm transition-colors shadow-lg shadow-blue-950/15"
+                className="w-full min-h-[46px] py-3.5 px-5 bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 text-white font-semibold rounded-xl text-sm transition-colors shadow-lg shadow-blue-950/15 disabled:opacity-50"
               >
-                Birinchi mahsulotni to'lash
+                {selectedItems.length > 1
+                  ? `Tanlanganlarni buyurtma qilish (${selectedItems.length})`
+                  : 'Rasmiylashtirish'}
               </motion.button>
             </aside>
           </div>
@@ -468,6 +577,8 @@ export const PaymentView: React.FC<{
   selectedSize?: string;
   selectedImage?: string;
   selectedColorImage?: string;
+  items?: any[];
+  bundleDiscount?: number;
   onConfirm: (receipt: string, addr: string, finalPrice: number, usedPromo?: string, cashbackUsed?: number) => void;
   onBack: () => void;
   playSound: () => void;
@@ -482,6 +593,8 @@ export const PaymentView: React.FC<{
   selectedSize,
   selectedImage,
   selectedColorImage,
+  items = [],
+  bundleDiscount = 0,
   onConfirm,
   onBack,
   playSound,
@@ -490,6 +603,7 @@ export const PaymentView: React.FC<{
   currentUser,
   storeConfig
 }) => {
+  const isMultiOrder = Array.isArray(items) && items.length > 1;
   const resolvedVariantImage = selectedImage || selectedColorImage || product.images?.[0] || '';
   const activeDeliveryRates: Array<{ region: string; price: number }> =
     Array.isArray(storeConfig?.deliveryRates) && storeConfig.deliveryRates.length > 0
@@ -532,9 +646,15 @@ export const PaymentView: React.FC<{
   const vipInfo = getEffectiveVipStatus(currentUser);
   const unitRegularPrice = getRegularPriceUzs(product);
   const unitBasePrice = getEffectiveProductPriceUzs(product, currentUser);
-  const regularPrice = unitRegularPrice * safeQty;
-  const basePrice = unitBasePrice * safeQty;
-  const vipPriceSavings = Math.max(0, regularPrice - basePrice);
+  const regularPrice = isMultiOrder
+    ? items.reduce((s, it) => s + getRegularPriceUzs(it.product) * (it.quantity || 1), 0)
+    : unitRegularPrice * safeQty;
+  const rawBasePrice = isMultiOrder
+    ? items.reduce((s, it) => s + getEffectiveProductPriceUzs(it.product, currentUser) * (it.quantity || 1), 0)
+    : unitBasePrice * safeQty;
+  const safeBundleDiscount = Math.min(rawBasePrice, Math.max(0, Math.round(bundleDiscount || 0)));
+  const basePrice = Math.max(0, rawBasePrice - safeBundleDiscount);
+  const vipPriceSavings = Math.max(0, regularPrice - rawBasePrice);
 
   useEffect(() => {
     if (deliveryMethod === 'pickup') {
@@ -994,6 +1114,15 @@ export const PaymentView: React.FC<{
                  </p>
                </div>
 
+               {safeBundleDiscount > 0 && (
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                  <span>To'plam chegirmasi</span>
+                  <span className="font-mono tabular-nums font-semibold">
+                    -{safeBundleDiscount.toLocaleString()} so'm
+                  </span>
+                </div>
+               )}
+
                {discount > 0 && (
                 <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
                   <span>Promo-kod ({Math.round(discount * 100)}%)</span>
@@ -1380,6 +1509,8 @@ export const OrdersView: React.FC<{
   safeFetchJSON?: (url: string, options?: RequestInit) => Promise<any>;
   onRefreshOrders?: () => Promise<void> | void;
   onPayCargo?: (orderId: string, receiptUrl: string) => void;
+  onOpenOrderChat?: (order: Order) => void;
+  unreadChatCounts?: Record<string, number>;
   playSound?: () => void;
 }> = ({
   t,
@@ -1392,6 +1523,8 @@ export const OrdersView: React.FC<{
   safeFetchJSON,
   onRefreshOrders,
   onPayCargo,
+  onOpenOrderChat,
+  unreadChatCounts = {},
   playSound = () => {}
 }) => {
   const [myResales, setMyResales] = useState<ResaleListing[]>([]);
@@ -1759,19 +1892,41 @@ export const OrdersView: React.FC<{
                       <span className="text-xs text-slate-400">Trek-kod kutilmoqda</span>
                     )}
 
-                    <motion.button
-                      type="button"
-                      whileHover={{ scale: 1.03 }}
-                      whileTap={{ scale: 0.96 }}
-                      onClick={() => {
-                        setReceiptOrder(o);
-                        onNavigate('receipt');
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl yuyu-glass-subtle text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-white/90 dark:hover:bg-slate-800 transition-colors"
-                    >
-                      <Receipt size={14} />
-                      <span>{t.viewReceipt}</span>
-                    </motion.button>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {onOpenOrderChat && (
+                        <motion.button
+                          type="button"
+                          whileHover={{ scale: 1.03 }}
+                          whileTap={{ scale: 0.96 }}
+                          onClick={() => {
+                            playSound();
+                            onOpenOrderChat(o);
+                          }}
+                          className="relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F294A] dark:bg-blue-600 text-white text-xs font-semibold transition-colors"
+                        >
+                          <MessageSquare size={14} />
+                          <span>Chat</span>
+                          {(unreadChatCounts[o.id] || 0) > 0 && (
+                            <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-cyan-400 text-slate-950 text-[10px] font-bold tabular-nums">
+                              {unreadChatCounts[o.id]}
+                            </span>
+                          )}
+                        </motion.button>
+                      )}
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.03 }}
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => {
+                          setReceiptOrder(o);
+                          onNavigate('receipt');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl yuyu-glass-subtle text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-white/90 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <Receipt size={14} />
+                        <span>{t.viewReceipt}</span>
+                      </motion.button>
+                    </div>
                   </div>
                 </motion.div>
               </StaggerItem>

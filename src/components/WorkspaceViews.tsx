@@ -5,7 +5,7 @@ import {
   BarChart3, Copy, Check, Search, Trash2, Plus, UploadCloud, X, Send, Loader2,
   MapPin, Video, Play, Zap, Lock, UserPlus, Calendar, Sun, Moon, Star, ShieldCheck, ShieldAlert,
   Clock, CheckCircle2, Volume2, VolumeX, Crown, Gavel, Wallet, TrendingUp, XCircle, Truck, Scale, AlertCircle,
-  Sparkles, Tag, RefreshCw, Cpu, ZoomIn
+  Sparkles, Tag, RefreshCw, Cpu, ZoomIn, Layers, Ruler, MessageSquare
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell
@@ -22,6 +22,7 @@ import { MAIN_REF_LINK } from './StorefrontViews';
 import { VipStatusCard, VipTierBadge } from './VipComponents';
 import { getEffectiveVipStatus } from '../utils/vip';
 import { AdminOnlyGate, useAdminAccess } from './AdminOnlyGuard';
+import { DailyBonusCard } from './DailyBonusCard';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   extractLocalUzDigits,
@@ -87,6 +88,7 @@ export const ProfileView: React.FC<{
   pendingResaleCount?: number;
   pendingAffiliatePayoutsCount?: number;
   securityAttacks24h?: number;
+  unreadAdminChatsCount?: number;
 }> = ({
   t,
   user,
@@ -107,7 +109,8 @@ export const ProfileView: React.FC<{
   pendingSellerPayoutActionsCount = 0,
   pendingResaleCount = 0,
   pendingAffiliatePayoutsCount = 0,
-  securityAttacks24h = 0
+  securityAttacks24h = 0,
+  unreadAdminChatsCount = 0
 }) => {
   const [editing, setEditing] = useState(false);
   const [tempBio, setTempBio] = useState(user.bio || '');
@@ -327,6 +330,16 @@ export const ProfileView: React.FC<{
       icon: <ShieldAlert size={18} />,
       highlight: true,
       badge: securityAttacks24h
+    },
+    { view: 'admin_analytics', label: 'Tahlil va CSV Eksport', icon: <BarChart3 size={18} />, highlight: true },
+    { view: 'admin_bundles', label: "Chegirmali to'plamlar", icon: <Layers size={18} />, highlight: true },
+    { view: 'admin_size_guides', label: "O'lcham jadvallari", icon: <Ruler size={18} />, highlight: true },
+    {
+      view: 'admin_chats',
+      label: 'Buyurtma chatlari',
+      icon: <MessageSquare size={18} />,
+      highlight: true,
+      badge: unreadAdminChatsCount
     },
     { view: 'stats', label: 'Statistika', icon: <BarChart3 size={18} /> },
     { view: 'manage_orders', label: 'Buyurtmalar', icon: <ClipboardList size={18} /> },
@@ -577,6 +590,13 @@ export const ProfileView: React.FC<{
         <div className="lg:col-span-8 space-y-8">
           {/* Sleek Dark Glassmorphic VIP Status Card */}
           <VipStatusCard user={user} onOpenSubscribeModal={onOpenVipModal} />
+
+          {/* Server-authoritative Daily Check-In Bonus Streak */}
+          <DailyBonusCard
+            currentUser={user}
+            onBalanceUpdated={(newBal) => setUser({ ...user, cashbackBalance: newBal })}
+            notify={notify}
+          />
 
           {/* Admin Control Grid — Strictly hidden on devices without verified admin token */}
           <AdminOnlyGate permission="admin_only">

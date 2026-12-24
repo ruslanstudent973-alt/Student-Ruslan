@@ -1702,6 +1702,8 @@ router.post("/orders", async (req, res) => {
       },
       cashbackUsed: appliedCashback,
       cashbackEarned: 0,
+      bundleDiscount: Math.max(0, Math.round(Number(rawOrder.bundleDiscount) || 0)),
+      bundleIds: Array.isArray(rawOrder.bundleIds) ? rawOrder.bundleIds.map(String).slice(0, 10) : [],
       vipRewardApplied: false
     };
 
@@ -2089,15 +2091,28 @@ router.post("/referral/add", async (req, res) => {
   }
 });
 
-// Product Reviews
+// Product Reviews (with sanitized photo list & verified-buyer check)
 router.post("/products/:id/reviews", async (req, res) => {
   try {
     const { id } = req.params;
-    const review = {
-      ...stripId(req.body || {}),
-      id: `REV-${Date.now()}`,
-      date: new Date().toISOString().split("T")[0]
-    };
+    const body = stripId(req.body || {});
+    const safeUserId = String(body.userId || "").trim();
+    const safeRating = Math.min(5, Math.max(1, Math.round(Number(body.rating) || 5)));
+    const safeComment = String(body.comment || "").trim().slice(0, 1500);
+    const safeImages = Array.isArray(body.images)
+      ? body.images
+          .map((u: unknown) => (typeof u === "string" ? u.trim() : ""))
+          .filter(
+            (u: string) =>
+              u.length > 0 &&
+              u.length <= 2_500_000 &&
+              (u.startsWith("https://") ||
+                u.startsWith("http://") ||
+                u.startsWith("/api/") ||
+                u.startsWith("data:image/"))
+          )
+          .slice(0, 4)
+      : [];
 
     const db = await requireDb();
     const prodCol = db.collection("products");
@@ -2105,12 +2120,38 @@ router.post("/products/:id/reviews", async (req, res) => {
     if (!product) {
       return res.status(404).json({ error: "Product not found" });
     }
+
+    let verifiedPurchase = false;
+    if (safeUserId) {
+      const matchingOrder = await db.collection("orders").findOne({
+        $and: [
+          { $or: [{ userId: safeUserId }, { telegramId: safeUserId }] },
+          { status: { $in: ["paid", "shipped", "delivered"] } },
+          { $or: [{ productId: id }, { "items.productId": id }] },
+        ],
+      });
+      verifiedPurchase = Boolean(matchingOrder);
+    }
+
+    const review = {
+      id: `REV-${Date.now()}`,
+      userId: safeUserId,
+      username: String(body.username || "Xaridor").trim().slice(0, 80),
+      userAvatar: typeof body.userAvatar === "string" ? body.userAvatar.trim().slice(0, 1024) : "",
+      rating: safeRating,
+      comment: safeComment,
+      images: safeImages,
+      verifiedPurchase,
+      helpfulUserIds: [],
+      date: new Date().toISOString().split("T")[0],
+    };
+
     const reviews = [review, ...(Array.isArray(product.reviews) ? product.reviews : [])];
     const avgRating = reviews.reduce((acc: number, r: any) => acc + (Number(r.rating) || 5), 0) / reviews.length;
     const newRating = Number(avgRating.toFixed(1));
 
     await prodCol.updateOne({ id }, { $set: { reviews, rating: newRating } });
-    res.json({ success: true, review });
+    res.json({ success: true, review, rating: newRating });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }

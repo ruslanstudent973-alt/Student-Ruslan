@@ -41,18 +41,38 @@ function createBeveledPrismGeometry(sides: number, radius: number, depth: number
   return geom;
 }
 
-function detectSoftwareWebGL(): boolean {
+function isSoftwareWebGLRenderer(gl: WebGL2RenderingContext): boolean {
   try {
-    const probeCanvas = document.createElement('canvas');
-    const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
-    if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
     return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
   } catch {
     return true;
+  }
+}
+
+function createSafeWebGL2Context(canvas: HTMLCanvasElement): WebGL2RenderingContext | null {
+  if (typeof window === 'undefined' || typeof window.WebGL2RenderingContext === 'undefined') {
+    return null;
+  }
+  const onCreationError = (e: Event) => {
+    e.preventDefault();
+  };
+  canvas.addEventListener('webglcontextcreationerror', onCreationError);
+  try {
+    const gl = canvas.getContext('webgl2', {
+      alpha: false,
+      antialias: true,
+      powerPreference: 'default',
+      failIfMajorPerformanceCaveat: false,
+    }) as WebGL2RenderingContext | null;
+    if (!gl || gl.isContextLost() || !gl.getContextAttributes()) return null;
+    return gl;
+  } catch {
+    return null;
+  } finally {
+    canvas.removeEventListener('webglcontextcreationerror', onCreationError);
   }
 }
 
@@ -132,14 +152,31 @@ export const LandingThreeStage: React.FC<LandingThreeStageProps> = ({
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = detectSoftwareWebGL();
+    const canvas = document.createElement('canvas');
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.display = 'block';
+
+    // Create and verify WebGL2 context once before invoking THREE.WebGLRenderer.
+    // Three.js r187 requires WebGL2; reusing this context prevents double-context
+    // failures (e.g. ANGLE D3D9Ex BindToCurrentSequence) and avoids console errors
+    // when hardware/sandboxed WebGL2 is unavailable.
+    const gl = createSafeWebGL2Context(canvas);
+    if (!gl) {
+      setWebglReady(false);
+      return;
+    }
+
+    const isSoftwareGl = isSoftwareWebGLRenderer(gl);
     let renderer: THREE.WebGLRenderer;
 
     try {
       renderer = new THREE.WebGLRenderer({
+        canvas,
+        context: gl,
         antialias: !isSoftwareGl,
         alpha: false,
-        powerPreference: 'high-performance',
+        powerPreference: 'default',
       });
     } catch {
       setWebglReady(false);
@@ -151,9 +188,6 @@ export const LandingThreeStage: React.FC<LandingThreeStageProps> = ({
     renderer.toneMappingExposure = 1.12;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    renderer.domElement.style.display = 'block';
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -823,10 +857,12 @@ export const LandingThreeStage: React.FC<LandingThreeStageProps> = ({
       {webglReady ? (
         <div ref={mountRef} className="w-full h-full" />
       ) : (
-        <div className="w-full h-full relative">
-          <div className="absolute -top-24 -left-20 w-[34rem] h-[34rem] rounded-full bg-sky-200/45 blur-[110px]" />
-          <div className="absolute bottom-[-10%] right-[-8%] w-[38rem] h-[38rem] rounded-full bg-blue-100/60 blur-[120px]" />
-          <div className="absolute top-[32%] left-[42%] w-[24rem] h-[24rem] rounded-full bg-indigo-100/45 blur-[100px]" />
+        <div className="w-full h-full relative overflow-hidden">
+          <div className="absolute -top-24 -left-20 w-[34rem] h-[34rem] rounded-full bg-[radial-gradient(circle,rgba(186,230,253,0.55)_0%,rgba(186,230,253,0)_70%)]" />
+          <div className="absolute bottom-[-10%] right-[-8%] w-[38rem] h-[38rem] rounded-full bg-[radial-gradient(circle,rgba(219,234,254,0.68)_0%,rgba(219,234,254,0)_70%)]" />
+          <div className="absolute top-[28%] left-[38%] w-[28rem] h-[28rem] rounded-full bg-[radial-gradient(circle,rgba(224,231,255,0.55)_0%,rgba(224,231,255,0)_70%)]" />
+          <div className="absolute top-1/2 left-[46%] -translate-x-1/2 -translate-y-1/2 w-80 h-80 rounded-full border border-sky-200/60" />
+          <div className="absolute top-1/2 left-[46%] -translate-x-1/2 -translate-y-1/2 w-[26rem] h-[26rem] rounded-full border border-blue-200/45" />
         </div>
       )}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_22%_18%,rgba(255,255,255,0.55),transparent_58%),radial-gradient(circle_at_82%_78%,rgba(224,242,254,0.45),transparent_55%)]" />

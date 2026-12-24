@@ -8,6 +8,8 @@ export interface Review {
   rating: number;
   comment: string;
   images?: string[];
+  verifiedPurchase?: boolean;
+  helpfulUserIds?: string[];
   date: string;
 }
 
@@ -111,10 +113,68 @@ export interface Order {
   address?: string;
   cashbackUsed?: number;
   cashbackEarned?: number;
+  bundleDiscount?: number;
+  bundleIds?: string[];
   vipRewardApplied?: boolean;
   referredBy?: string | null;
   referredAffiliateId?: string | null;
   affiliateCommissionAmount?: number;
+}
+
+export interface ProductBundle {
+  id: string;
+  title: string;
+  description?: string;
+  productIds: string[];
+  discountType: 'percent' | 'fixed';
+  discountValue: number;
+  active: boolean;
+  expiresAt?: string | null;
+}
+
+export interface SizeGuide {
+  id: string;
+  category: string;
+  title: string;
+  columns: string[];
+  rows: string[][];
+  note?: string;
+}
+
+export interface OrderMessage {
+  id: string;
+  orderId: string;
+  clientMessageId?: string;
+  senderRole: 'customer' | 'admin';
+  senderId: string;
+  senderName: string;
+  text: string;
+  imageUrl?: string;
+  readByAdmin: boolean;
+  readByCustomer: boolean;
+  createdAtMs: number;
+}
+
+export interface BonusLedgerEntry {
+  id: string;
+  userId: string;
+  dayKey: string;
+  streakDay: number;
+  amount: number;
+  type: 'daily_checkin' | 'bonus_used' | 'bonus_refund';
+  note: string;
+  createdAtMs: number;
+}
+
+export interface DailyBonusStatus {
+  dayKey: string;
+  claimedToday: boolean;
+  currentStreak: number;
+  nextRewardDay: number;
+  nextRewardAmount: number;
+  cashbackBalance: number;
+  schedule: Array<{ day: number; amount: number; label: string }>;
+  history: BonusLedgerEntry[];
 }
 
 export interface Banner {
@@ -499,6 +559,10 @@ export type View =
   | 'admin_custom_requests'
   | 'admin_access'
   | 'admin_security'
+  | 'admin_bundles'
+  | 'admin_size_guides'
+  | 'admin_chats'
+  | 'admin_analytics'
   | 'ai_assistant';
 
 export type Language = 'uz' | 'ru' | 'en';
