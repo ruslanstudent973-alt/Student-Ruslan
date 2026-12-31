@@ -1,5 +1,6 @@
 import mongoose, { Schema, type Model } from "mongoose";
 import type { CargoStage } from "@/lib/cargoStages";
+import type { SavedAddress, WarehouseHoldStatus } from "@/lib/distanceDelivery";
 
 export interface IOrderStatusTimestamps {
   step1?: Date;
@@ -43,6 +44,15 @@ export interface IOrderDocument {
   cargoPaymentStatus?: "pending_weighing" | "unpaid" | "verifying" | "paid";
   cargoReceiptUrl?: string;
   cargoMethod?: "avto" | "avia";
+  deliveryAddressSnapshot?: SavedAddress | null;
+  distanceFromNavoiyKm?: number;
+  freeRadiusAppliedKm?: number;
+  billableDistanceKm?: number;
+  distanceRatePerKmUzs?: number;
+  distanceDeliveryFeeUzs?: number;
+  totalCargoDeliveryFeeUzs?: number;
+  warehouseHoldStatus?: WarehouseHoldStatus;
+  dispatchedFromNavoiyAt?: Date | null;
   statusTimestamps?: IOrderStatusTimestamps;
   date: string;
   timestamp: number;
@@ -202,6 +212,49 @@ const OrderSchema = new Schema<IOrderDocument>(
       type: String,
       enum: ["avto", "avia"],
       default: "avto",
+    },
+    deliveryAddressSnapshot: {
+      type: Schema.Types.Mixed,
+      default: null,
+    },
+    distanceFromNavoiyKm: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    freeRadiusAppliedKm: {
+      type: Number,
+      default: 25,
+      min: 0,
+    },
+    billableDistanceKm: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    distanceRatePerKmUzs: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    distanceDeliveryFeeUzs: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    totalCargoDeliveryFeeUzs: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    warehouseHoldStatus: {
+      type: String,
+      enum: ["holding_tashkent", "ready_dispatch_navoiy", "dispatched_navoiy"],
+      default: "holding_tashkent",
+    },
+    dispatchedFromNavoiyAt: {
+      type: Date,
+      default: null,
     },
     statusTimestamps: {
       type: OrderStatusTimestampsSchema,

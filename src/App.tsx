@@ -5,7 +5,7 @@ import { MotionConfig, AnimatePresence, motion } from 'framer-motion';
 import { Check, Ban, Bell, Sparkles, Star, ShieldCheck } from 'lucide-react';
 import {
   Product, View, User, Order, Banner, ProductVideo, CustomRequest,
-  CargoStage, ProductBundle, SizeGuide, Review
+  CargoStage, ProductBundle, SizeGuide, Review, SavedAddress
 } from './types';
 import { getCargoStageMeta } from './lib/cargoStages';
 import { MARKUP_RATE, CURRENCY_RATE } from './constants';
@@ -805,7 +805,8 @@ const App: React.FC<{
     finalPrice?: number,
     usedPromo?: string,
     cashbackUsed?: number,
-    discountPointsUsed?: number
+    discountPointsUsed?: number,
+    deliveryAddressSnapshot?: SavedAddress | null
   ) => {
     if (!currentUser || !pendingOrderData) return;
     const {
@@ -891,6 +892,7 @@ const App: React.FC<{
       discountPointsValueUzs: Math.max(0, Math.round(discountPointsUsed || 0)) * 100,
       bundleDiscount: Math.max(0, Math.round(bundleDiscount || 0)),
       bundleIds: Array.isArray(bundleIds) ? bundleIds : [],
+      deliveryAddressSnapshot: deliveryAddressSnapshot || null,
       referredBy: getStoredAffiliateRef() || undefined
     };
 
@@ -1049,7 +1051,13 @@ const App: React.FC<{
 
   const handleSaveCargoWeighing = async (
     orderId: string,
-    data: { trackingCode: string; cargoWeightKg: number; cargoRatePerKg: number; cargoMethod: 'avto' | 'avia' }
+    data: {
+      trackingCode: string;
+      cargoWeightKg: number;
+      cargoRatePerKg: number;
+      cargoMethod: 'avto' | 'avia';
+      deliveryAddressSnapshot?: SavedAddress | null;
+    }
   ) => {
     try {
       const res = await safeFetchJSON(`/api/orders/${encodeURIComponent(orderId)}/cargo-payment`, {
@@ -1064,7 +1072,7 @@ const App: React.FC<{
       if (updated) {
         setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updated } : o)));
       }
-      notify("Kargo o'lchovi saqlandi va mijozga xabar yuborildi", 'success');
+      notify("Kargo va yetkazish hisobi saqlandi va mijozga xabar yuborildi", 'success');
     } catch (err: any) {
       notify(err?.message || "Kargo o'lchovini saqlashda xatolik", 'error');
     }
@@ -1081,9 +1089,26 @@ const App: React.FC<{
       if (updated) {
         setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updated } : o)));
       }
-      notify("Kargo to'lovi tasdiqlandi va mijozga xabar yuborildi", 'success');
+      notify("To'lov tasdiqlandi — buyurtma Navoiydan chiqarishga tayyor", 'success');
     } catch (err: any) {
-      notify(err?.message || "Kargo to'lovini tasdiqlashda xatolik", 'error');
+      notify(err?.message || "To'lovni tasdiqlashda xatolik", 'error');
+    }
+  };
+
+  const handleDispatchFromNavoiy = async (orderId: string) => {
+    try {
+      const res = await safeFetchJSON(`/api/orders/${encodeURIComponent(orderId)}/cargo-payment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'dispatch_navoiy' })
+      });
+      const updated = res?.order;
+      if (updated) {
+        setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...updated } : o)));
+      }
+      notify("Buyurtma Navoiydan chiqarilib yuborildi!", 'success');
+    } catch (err: any) {
+      notify(err?.message || "Navoiydan chiqarishda xatolik", 'error');
     }
   };
 
@@ -1648,9 +1673,10 @@ const App: React.FC<{
             promoCodes={promoCodes}
             currentUser={currentUser}
             storeConfig={storeConfig}
-            onConfirm={(r, addr, finalPrice, usedPromo, cashbackUsed, discountPointsUsed) => {
+            onGoToAddresses={() => navigate('profile')}
+            onConfirm={(r, addr, finalPrice, usedPromo, cashbackUsed, discountPointsUsed, deliveryAddressSnapshot) => {
               playClickSound();
-              processPayment(r, addr, finalPrice, usedPromo, cashbackUsed, discountPointsUsed);
+              processPayment(r, addr, finalPrice, usedPromo, cashbackUsed, discountPointsUsed, deliveryAddressSnapshot);
             }}
             onBack={() =>
               navigate(
@@ -1849,10 +1875,17 @@ const App: React.FC<{
           <ProtectedAdminOrdersView
             t={t}
             orders={orders}
+            storeConfig={storeConfig}
+            safeFetchJSON={safeFetchJSON}
+            notify={notify}
+            onStoreConfigUpdated={(nextTariff) =>
+              setStoreConfig((prev: any) => ({ ...(prev || {}), ...nextTariff }))
+            }
             onUpdateStatus={updateOrderStatus}
             onUpdateCargoStatus={updateOrderCargoStatus}
             onSaveCargoWeighing={handleSaveCargoWeighing}
             onApproveCargoPayment={handleApproveCargoPayment}
+            onDispatchFromNavoiy={handleDispatchFromNavoiy}
             onDelete={deleteOrder}
             onBack={() => navigate('profile')}
             onUnauthorizedBack={() => navigate('profile')}

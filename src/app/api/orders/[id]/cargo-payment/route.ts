@@ -4,7 +4,13 @@ import connectToDatabase, { isMongoConfigured } from "@/lib/mongodb";
 import { verifyNextAdminDevice } from "@/lib/adminAuth";
 import { enforceApiSecurity } from "@/lib/securityEngine";
 import OrderModel from "@/models/Order";
+import StoreConfigModel from "@/models/StoreConfig";
 import { sendWebPushToUsers } from "@/lib/webPush";
+import {
+  calculateDistanceDeliveryFee,
+  getCombinedOrderDueUzs,
+  resolveDistanceTariff,
+} from "@/lib/distanceDelivery";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -140,26 +146,85 @@ async function handleCargoPaymentAction(
       const cargoMethod = body.cargoMethod === "avia" ? "avia" : "avto";
       const cargoFeeUzs = Math.round(cargoWeightKg * cargoRatePerKg);
 
+      const storeConfigDoc = await StoreConfigModel.findOne({ id: "default" })
+        .select(
+          "navoiyHubLat navoiyHubLng navoiyHubLabel freeDeliveryRadiusKm distanceRatePerKmUzs -_id"
+        )
+        .lean();
+      const tariff = resolveDistanceTariff(storeConfigDoc);
+
+      const hasExplicitSnapshot = Object.prototype.hasOwnProperty.call(
+        body,
+        "deliveryAddressSnapshot"
+      );
+      const incomingSnapshot =
+        body.deliveryAddressSnapshot && typeof body.deliveryAddressSnapshot === "object"
+          ? body.deliveryAddressSnapshot
+          : null;
+      const snapshot = hasExplicitSnapshot
+        ? incomingSnapshot
+        : order.deliveryAddressSnapshot || null;
+
+      let distanceKm = 0;
+      if (snapshot && Number.isFinite(Number(snapshot.distanceFromNavoiyKm))) {
+        distanceKm = Math.max(0, Number(snapshot.distanceFromNavoiyKm));
+      } else if (hasExplicitSnapshot && incomingSnapshot === null) {
+        distanceKm = 0;
+      } else if (Number.isFinite(Number(body.distanceFromNavoiyKm))) {
+        distanceKm = Math.max(0, Number(body.distanceFromNavoiyKm));
+      } else if (Number.isFinite(Number(order.distanceFromNavoiyKm))) {
+        distanceKm = Math.max(0, Number(order.distanceFromNavoiyKm));
+      }
+
+      const distanceFee = snapshot
+        ? calculateDistanceDeliveryFee(distanceKm, tariff)
+        : {
+            distanceKm,
+            freeRadiusKm: tariff.freeDeliveryRadiusKm,
+            billableKm: 0,
+            perKmRateUzs: tariff.distanceRatePerKmUzs,
+            feeUzs: 0,
+            isFreeZone: true,
+          };
+
+      const totalCombinedUzs = Math.round(cargoFeeUzs + distanceFee.feeUzs);
+
       order.trackingCode = trackingCode;
       order.trackNumber = trackingCode;
       order.cargoWeightKg = cargoWeightKg;
       order.cargoRatePerKg = cargoRatePerKg;
       order.cargoMethod = cargoMethod;
       order.cargoFeeUzs = cargoFeeUzs;
+      if (hasExplicitSnapshot) {
+        order.deliveryAddressSnapshot = incomingSnapshot;
+        order.markModified("deliveryAddressSnapshot");
+      }
+      order.distanceFromNavoiyKm = distanceFee.distanceKm;
+      order.freeRadiusAppliedKm = distanceFee.freeRadiusKm;
+      order.billableDistanceKm = distanceFee.billableKm;
+      order.distanceRatePerKmUzs = distanceFee.perKmRateUzs;
+      order.distanceDeliveryFeeUzs = distanceFee.feeUzs;
+      order.totalCargoDeliveryFeeUzs = totalCombinedUzs;
       order.cargoPaymentStatus = "unpaid";
+      order.warehouseHoldStatus = "holding_tashkent";
       await order.save();
 
       const customerTgId = await resolveCustomerTelegramId(order);
       const customerUserId = String(order.userId || "").trim();
       const pushTargets = Array.from(new Set([customerUserId, customerTgId || ""].filter(Boolean)));
 
-      const msgText = `Buyurtmangiz (#${order.id}) Xitoy omborida tortildi. Trek: ${trackingCode}. Vazni: ${cargoWeightKg} kg. Kargo to'lovi: ${cargoFeeUzs.toLocaleString()} so'm. Saytga kirib kargo to'lovini amalga oshiring.`;
+      const distLine = snapshot
+        ? distanceFee.isFreeZone
+          ? `Navoiydan masofa: ${distanceFee.distanceKm} km (bepul zona ≤${distanceFee.freeRadiusKm} km — 0 so'm).`
+          : `Navoiydan uyigacha yetkazish: ${distanceFee.distanceKm} km (${distanceFee.billableKm} km × ${distanceFee.perKmRateUzs.toLocaleString()} so'm) = ${distanceFee.feeUzs.toLocaleString()} so'm.`
+        : "";
+      const msgText = `Buyurtmangiz (#${order.id}) Xitoy omborida tortildi. Trek: ${trackingCode}. Vazni: ${cargoWeightKg} kg. Kargo: ${cargoFeeUzs.toLocaleString()} so'm.${distLine ? " " + distLine : ""} Jami to'lov: ${totalCombinedUzs.toLocaleString()} so'm. To'lov qilinguncha buyurtma Toshkent omborida saqlanadi.`;
 
       if (customerTgId) {
         await sendTelegramMessageSafe(customerTgId, msgText);
       }
       await sendWebPushToUsers(pushTargets, {
-        title: "Kargo to'lovi kutilmoqda",
+        title: "Kargo va yetkazish to'lovi kutilmoqda",
         body: msgText,
         url: "/?view=orders",
         tag: `yuyu-cargo-unpaid-${order.id}`,
@@ -183,13 +248,15 @@ async function handleCargoPaymentAction(
 
       order.cargoReceiptUrl = receiptUrl;
       order.cargoPaymentStatus = "verifying";
+      order.warehouseHoldStatus = "holding_tashkent";
       await order.save();
 
+      const dueTotal = getCombinedOrderDueUzs(order);
       const adminChatId = (process.env.TELEGRAM_ADMIN_CHAT_ID || process.env.TELEGRAM_CHAT_ID || "").trim();
       if (adminChatId) {
         await sendTelegramMessageSafe(
           adminChatId,
-          `Mijoz ${order.username || "Mijoz"} buyurtma (#${order.id}) uchun kargo to'lov chekini yukladi. Kargo summasi: ${(order.cargoFeeUzs || 0).toLocaleString()} so'm.`
+          `Mijoz ${order.username || "Mijoz"} buyurtma (#${order.id}) uchun birlashgan kargo/yetkazish chekini yukladi. Kargo: ${(order.cargoFeeUzs || 0).toLocaleString()} so'm, Yetkazish: ${(order.distanceDeliveryFeeUzs || 0).toLocaleString()} so'm. Jami: ${dueTotal.toLocaleString()} so'm.`
         );
       }
 
@@ -206,21 +273,72 @@ async function handleCargoPaymentAction(
       }
 
       order.cargoPaymentStatus = "paid";
+      order.warehouseHoldStatus = "ready_dispatch_navoiy";
       await order.save();
 
       const customerTgId = await resolveCustomerTelegramId(order);
       const customerUserId = String(order.userId || "").trim();
       const pushTargets = Array.from(new Set([customerUserId, customerTgId || ""].filter(Boolean)));
 
-      const successMsg = `Buyurtmangiz (#${order.id}) uchun kargo to'lovi tasdiqlandi. Rahmat!`;
+      const successMsg = `Buyurtmangiz (#${order.id}) uchun birlashgan kargo va yetkazish to'lovi tasdiqlandi! Buyurtma Navoiydan chiqarishga tayyorlandi.`;
       if (customerTgId) {
         await sendTelegramMessageSafe(customerTgId, successMsg);
       }
       await sendWebPushToUsers(pushTargets, {
-        title: "Kargo to'lovi tasdiqlandi",
+        title: "To'lov tasdiqlandi",
         body: successMsg,
         url: "/?view=orders",
         tag: `yuyu-cargo-paid-${order.id}`,
+      });
+
+      return NextResponse.json({ success: true, order: order.toObject() });
+    }
+
+    if (action === "dispatch_navoiy") {
+      const adminDevice = await verifyNextAdminDevice(request);
+      if (!adminDevice) {
+        return NextResponse.json(
+          { error: "Faqat ruxsat etilgan admin Navoiydan chiqarishi mumkin" },
+          { status: 403 }
+        );
+      }
+      if (order.cargoPaymentStatus !== "paid") {
+        return NextResponse.json(
+          { error: "Avval birlashgan kargo va yetkazish to'lovi tasdiqlanishi kerak" },
+          { status: 400 }
+        );
+      }
+
+      const now = new Date();
+      order.warehouseHoldStatus = "dispatched_navoiy";
+      order.dispatchedFromNavoiyAt = now;
+      order.cargoStatus = 4;
+      const existingTs =
+        order.statusTimestamps && typeof order.statusTimestamps === "object"
+          ? order.statusTimestamps
+          : {};
+      order.statusTimestamps = {
+        ...existingTs,
+        step4: now,
+      };
+      await order.save();
+
+      const customerTgId = await resolveCustomerTelegramId(order);
+      const customerUserId = String(order.userId || "").trim();
+      const pushTargets = Array.from(new Set([customerUserId, customerTgId || ""].filter(Boolean)));
+
+      const addrNote = order.deliveryAddressSnapshot?.formattedAddress
+        ? ` Manzil: ${order.deliveryAddressSnapshot.formattedAddress}.`
+        : "";
+      const dispatchMsg = `Buyurtmangiz (#${order.id}) Navoiydan chiqarilib yuborildi!${addrNote}`;
+      if (customerTgId) {
+        await sendTelegramMessageSafe(customerTgId, dispatchMsg);
+      }
+      await sendWebPushToUsers(pushTargets, {
+        title: "Navoiydan chiqarilib yuborildi",
+        body: dispatchMsg,
+        url: "/?view=orders",
+        tag: `yuyu-navoiy-dispatch-${order.id}`,
       });
 
       return NextResponse.json({ success: true, order: order.toObject() });

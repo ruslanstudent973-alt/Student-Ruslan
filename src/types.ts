@@ -63,6 +63,21 @@ export type CargoStage = 1 | 2 | 3 | 4;
 
 export type CargoPaymentStatus = 'pending_weighing' | 'unpaid' | 'verifying' | 'paid';
 export type CargoMethod = 'avto' | 'avia';
+export type WarehouseHoldStatus = 'holding_tashkent' | 'ready_dispatch_navoiy' | 'dispatched_navoiy';
+
+export interface SavedAddress {
+  id: string;
+  label: string;
+  formattedAddress: string;
+  region?: string;
+  district?: string;
+  landmark?: string;
+  lat: number;
+  lng: number;
+  distanceFromNavoiyKm?: number;
+  isDefault?: boolean;
+  updatedAt?: string;
+}
 
 export interface OrderStatusTimestamps {
   step1?: string | Date | null;
@@ -106,6 +121,15 @@ export interface Order {
   cargoPaymentStatus?: CargoPaymentStatus;
   cargoReceiptUrl?: string;
   cargoMethod?: CargoMethod;
+  deliveryAddressSnapshot?: SavedAddress | null;
+  distanceFromNavoiyKm?: number;
+  freeRadiusAppliedKm?: number;
+  billableDistanceKm?: number;
+  distanceRatePerKmUzs?: number;
+  distanceDeliveryFeeUzs?: number;
+  totalCargoDeliveryFeeUzs?: number;
+  warehouseHoldStatus?: WarehouseHoldStatus;
+  dispatchedFromNavoiyAt?: string | Date | null;
   statusTimestamps?: OrderStatusTimestamps;
   date: string;
   timestamp: number;
@@ -235,6 +259,7 @@ export interface User {
   discountPoints?: number;
   isSubscribedVip?: boolean;
   vipExpiresAt?: string | null;
+  savedAddresses?: SavedAddress[];
 }
 
 export interface VideoComment {

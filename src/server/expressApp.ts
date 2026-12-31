@@ -698,7 +698,8 @@ async function loadAllDataFromDb(db: Db) {
       totalSpent: Number(u.totalSpent) || 0,
       cashbackBalance: Number(u.cashbackBalance) || 0,
       isSubscribedVip: Boolean(u.isSubscribedVip),
-      vipExpiresAt: u.vipExpiresAt || null
+      vipExpiresAt: u.vipExpiresAt || null,
+      savedAddresses: Array.isArray(u.savedAddresses) ? u.savedAddresses : []
     };
   });
 
@@ -728,6 +729,15 @@ async function loadAllDataFromDb(db: Db) {
       cargoFeeUzs: Number(o.cargoFeeUzs) || 0,
       cargoPaymentStatus: o.cargoPaymentStatus || "pending_weighing",
       cargoMethod: o.cargoMethod || "avto",
+      deliveryAddressSnapshot: o.deliveryAddressSnapshot || null,
+      distanceFromNavoiyKm: Number(o.distanceFromNavoiyKm) || 0,
+      freeRadiusAppliedKm: Number(o.freeRadiusAppliedKm ?? 25),
+      billableDistanceKm: Number(o.billableDistanceKm) || 0,
+      distanceRatePerKmUzs: Number(o.distanceRatePerKmUzs) || 0,
+      distanceDeliveryFeeUzs: Number(o.distanceDeliveryFeeUzs) || 0,
+      totalCargoDeliveryFeeUzs: Number(o.totalCargoDeliveryFeeUzs) || 0,
+      warehouseHoldStatus: o.warehouseHoldStatus || "holding_tashkent",
+      dispatchedFromNavoiyAt: o.dispatchedFromNavoiyAt || null,
       trackingCode: resolvedTracking,
       trackNumber: resolvedTracking || o.trackNumber || "",
       statusTimestamps: {
@@ -1727,6 +1737,18 @@ router.post("/orders", async (req, res) => {
       cargoPaymentStatus: "pending_weighing",
       cargoReceiptUrl: "",
       cargoMethod: "avto",
+      deliveryAddressSnapshot:
+        rawOrder.deliveryAddressSnapshot && typeof rawOrder.deliveryAddressSnapshot === "object"
+          ? rawOrder.deliveryAddressSnapshot
+          : null,
+      distanceFromNavoiyKm: Math.max(0, Number(rawOrder.deliveryAddressSnapshot?.distanceFromNavoiyKm) || 0),
+      freeRadiusAppliedKm: 25,
+      billableDistanceKm: 0,
+      distanceRatePerKmUzs: 0,
+      distanceDeliveryFeeUzs: 0,
+      totalCargoDeliveryFeeUzs: 0,
+      warehouseHoldStatus: "holding_tashkent",
+      dispatchedFromNavoiyAt: null,
       trackingCode: initialTracking,
       trackNumber: initialTracking,
       statusTimestamps: {

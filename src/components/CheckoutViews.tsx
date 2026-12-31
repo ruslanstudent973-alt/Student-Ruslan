@@ -5,7 +5,7 @@ import {
   Crown, Wallet, Zap, XCircle, RefreshCw, AlertCircle, X, Upload, ZoomIn, MessageSquare, Minus, Plus
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Order, Product, ProductBundle, User, View, ResaleListing } from '../types';
+import { Order, Product, ProductBundle, User, View, ResaleListing, SavedAddress } from '../types';
 import {
   MARKUP_RATE, CURRENCY_RATE, CARD_NUMBER, CARD_OWNER,
   DELIVERY_RATES, PICKUP_ADDRESS, USD_RATE, CARGO_RATE_USD
@@ -24,6 +24,14 @@ import { StaggerGrid, StaggerItem, GlassReveal } from './GlassMotionPrimitives';
 import { uploadMediaSmart } from '../utils/r2MediaUpload';
 import { LiveCargoTracker } from './LiveCargoTracker';
 import { calculateCartBundlesSavings } from './FeatureBundlesSection';
+import {
+  calculateDistanceDeliveryFee,
+  formatDistanceLabel,
+  getCombinedOrderDueUzs,
+  getWarehouseHoldMeta,
+  resolveDistanceTariff
+} from '../lib/distanceDelivery';
+import { formatCargoTimestamp } from '../lib/cargoStages';
 
 export const CartView: React.FC<{
   t: any;
@@ -585,7 +593,8 @@ export const PaymentView: React.FC<{
     finalPrice: number,
     usedPromo?: string,
     cashbackUsed?: number,
-    discountPointsUsed?: number
+    discountPointsUsed?: number,
+    deliveryAddressSnapshot?: SavedAddress | null
   ) => void;
   onBack: () => void;
   playSound: () => void;
@@ -593,6 +602,7 @@ export const PaymentView: React.FC<{
   notify: (msg: string, type?: 'success' | 'error' | 'info') => void;
   currentUser?: User | null;
   storeConfig?: Record<string, any> | null;
+  onGoToAddresses?: () => void;
 }> = ({
   t,
   product,
@@ -608,7 +618,8 @@ export const PaymentView: React.FC<{
   promoCodes,
   notify,
   currentUser,
-  storeConfig
+  storeConfig,
+  onGoToAddresses
 }) => {
   const isMultiOrder = Array.isArray(items) && items.length > 1;
   const resolvedVariantImage = selectedImage || selectedColorImage || product.images?.[0] || '';
@@ -643,6 +654,19 @@ export const PaymentView: React.FC<{
 
   const [deliveryMethod, setDeliveryMethod] = useState<'pickup' | 'courier'>('pickup');
   const [selectedRegion, setSelectedRegion] = useState(activeDeliveryRates[0]?.region || DELIVERY_RATES[0].region);
+  const savedAddresses: SavedAddress[] = Array.isArray(currentUser?.savedAddresses)
+    ? currentUser.savedAddresses
+    : [];
+  const defaultSavedAddr = savedAddresses.find((a) => a.isDefault) || savedAddresses[0] || null;
+  const [selectedSavedAddressId, setSelectedSavedAddressId] = useState<string>(
+    defaultSavedAddr?.id || ''
+  );
+  const activeDistanceTariff = resolveDistanceTariff(storeConfig);
+  const selectedSavedAddress =
+    deliveryMethod === 'courier' && selectedSavedAddressId
+      ? savedAddresses.find((a) => a.id === selectedSavedAddressId) || null
+      : null;
+
   const [rawDeliveryPrice, setRawDeliveryPrice] = useState(0);
   const [useCashback, setUseCashback] = useState(false);
   const [useDiscountPoints, setUseDiscountPoints] = useState(false);
@@ -668,6 +692,10 @@ export const PaymentView: React.FC<{
     if (deliveryMethod === 'pickup') {
       setRawDeliveryPrice(0);
       setAddress(activePickupAddress);
+    } else if (selectedSavedAddress) {
+      // Distance delivery from Navoiy is calculated and billed TOGETHER with cargo after weighing
+      setRawDeliveryPrice(0);
+      setAddress(selectedSavedAddress.formattedAddress);
     } else {
       const rate = activeDeliveryRates.find((r) => r.region === selectedRegion);
       setRawDeliveryPrice(rate ? rate.price : 0);
@@ -677,7 +705,7 @@ export const PaymentView: React.FC<{
       }
     }
     prevDeliveryMethodRef.current = deliveryMethod;
-  }, [deliveryMethod, selectedRegion, activePickupAddress, activeDeliveryRates]);
+  }, [deliveryMethod, selectedRegion, activePickupAddress, activeDeliveryRates, selectedSavedAddress]);
 
   useEffect(() => {
     return () => {
@@ -763,7 +791,11 @@ export const PaymentView: React.FC<{
       return;
     }
     const fullAddress =
-      deliveryMethod === 'courier' ? `${selectedRegion}, ${address.trim()}` : address.trim();
+      deliveryMethod === 'courier'
+        ? selectedSavedAddress
+          ? `${selectedSavedAddress.label}: ${selectedSavedAddress.formattedAddress}${selectedSavedAddress.landmark ? ` (${selectedSavedAddress.landmark})` : ''}`
+          : `${selectedRegion}, ${address.trim()}`
+        : address.trim();
     setIsSimulating(true);
     setProgress(0);
     const duration = 1800;
@@ -786,7 +818,8 @@ export const PaymentView: React.FC<{
             finalPrice,
             appliedPromo || undefined,
             cashbackApplied,
-            discountPointsApplied
+            discountPointsApplied,
+            selectedSavedAddress
           );
         }
       }
@@ -918,37 +951,122 @@ export const PaymentView: React.FC<{
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    Viloyatni tanlang
-                  </label>
-                  <select
-                    value={selectedRegion}
-                    onChange={(e) => {
-                      playSound();
-                      setSelectedRegion(e.target.value);
-                    }}
-                    className="w-full yuyu-glass-input rounded-xl px-4 py-3 text-sm font-medium outline-none focus:border-[#0F294A]"
-                  >
-                    {activeDeliveryRates.map((r) => (
-                      <option key={r.region} value={r.region}>
-                        {r.region} — {r.price.toLocaleString()} UZS
-                      </option>
-                    ))}
-                  </select>
+                {/* Saved Map Addresses Picker (distance billed together with cargo) */}
+                <div className="rounded-2xl border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/25 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#0F294A] dark:text-blue-300 flex items-center gap-1.5">
+                      <MapPin size={14} />
+                      <span>Xaritadan belgilangan manzil (Navoiy → Uyigacha)</span>
+                    </span>
+                    {onGoToAddresses && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSound();
+                          onGoToAddresses();
+                        }}
+                        className="text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                      >
+                        Hisobda boshqarish →
+                      </button>
+                    )}
+                  </div>
+
+                  {savedAddresses.length > 0 ? (
+                    <div className="space-y-2">
+                      {savedAddresses.map((sa) => {
+                        const saFee = calculateDistanceDeliveryFee(
+                          sa.distanceFromNavoiyKm || 0,
+                          activeDistanceTariff
+                        );
+                        const isPicked = selectedSavedAddressId === sa.id;
+                        return (
+                          <button
+                            key={sa.id}
+                            type="button"
+                            onClick={() => {
+                              playSound();
+                              setSelectedSavedAddressId(isPicked ? '' : sa.id);
+                            }}
+                            className={`w-full text-left p-3 rounded-xl border transition-all flex items-start justify-between gap-3 cursor-pointer ${
+                              isPicked
+                                ? 'bg-white dark:bg-slate-900 border-[#2563EB] shadow-sm'
+                                : 'bg-white/60 dark:bg-slate-900/40 border-slate-200 dark:border-slate-700 hover:bg-white'
+                            }`}
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <p className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                                <span>{sa.label}</span>
+                                <span className="text-[10px] font-mono text-slate-500">
+                                  ({formatDistanceLabel(sa.distanceFromNavoiyKm || 0)})
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-1">
+                                {sa.formattedAddress}
+                              </p>
+                            </div>
+                            <span
+                              className={`text-[10px] font-semibold px-2 py-0.5 rounded-lg shrink-0 ${
+                                saFee.isFreeZone
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              }`}
+                            >
+                              {saFee.isFreeZone
+                                ? 'Bepul zona'
+                                : `+${saFee.feeUzs.toLocaleString()} so'm`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                      {selectedSavedAddress && (
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-slate-900/60 rounded-lg px-3 py-2">
+                          Uyigacha masofa yetkazish narxi kargo tortilganda Xitoy kargo summasi bilan <strong>birga hisoblanib</strong> chiqadi. To&apos;lov qilinguncha buyurtma Toshkent omborida turadi.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      Hisob bo&apos;limida xaritadan manzil belgilasangiz, kargo chiqqanda uyigacha masofa avtomatik hisoblanadi.
+                    </p>
+                  )}
                 </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    Aniq manzil (ko'cha, uy, xonadon)
-                  </label>
-                  <textarea
-                    className="w-full yuyu-glass-input rounded-xl p-4 text-sm outline-none focus:border-[#0F294A] resize-none"
-                    placeholder="Masalan: Navoiy ko'chasi, 12-uy, 4-xonadon"
-                    rows={2}
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                  />
-                </div>
+
+                {!selectedSavedAddress && (
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                        Viloyatni tanlang (oddiy yetkazish)
+                      </label>
+                      <select
+                        value={selectedRegion}
+                        onChange={(e) => {
+                          playSound();
+                          setSelectedRegion(e.target.value);
+                        }}
+                        className="w-full yuyu-glass-input rounded-xl px-4 py-3 text-sm font-medium outline-none focus:border-[#0F294A]"
+                      >
+                        {activeDeliveryRates.map((r) => (
+                          <option key={r.region} value={r.region}>
+                            {r.region} — {r.price.toLocaleString()} UZS
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                        Aniq manzil (ko&apos;cha, uy, xonadon)
+                      </label>
+                      <textarea
+                        className="w-full yuyu-glass-input rounded-xl p-4 text-sm outline-none focus:border-[#0F294A] resize-none"
+                        placeholder="Masalan: Navoiy ko'chasi, 12-uy, 4-xonadon"
+                        rows={2}
+                        value={address}
+                        onChange={(e) => setAddress(e.target.value)}
+                      />
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -1562,11 +1680,35 @@ const CargoPaymentModal: React.FC<{
           </div>
         </div>
 
-        <div className="yuyu-glass p-4 rounded-2xl flex items-center justify-between text-sm">
-          <span className="text-slate-600 dark:text-slate-400 font-medium">To'lanishi kerak:</span>
-          <span className="font-mono tabular-nums text-xl font-bold text-[#0F294A] dark:text-blue-400">
-            {(order.cargoFeeUzs || 0).toLocaleString()} so'm
-          </span>
+        <div className="yuyu-glass p-4 rounded-2xl space-y-2 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-slate-600 dark:text-slate-400">Xitoy → O&apos;zbekiston kargo ({order.cargoWeightKg || 0} kg):</span>
+            <span className="font-mono font-semibold text-slate-900 dark:text-white">
+              {(order.cargoFeeUzs || 0).toLocaleString()} so&apos;m
+            </span>
+          </div>
+          {(order.deliveryAddressSnapshot || (order.distanceDeliveryFeeUzs || 0) > 0) && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-600 dark:text-slate-400">
+                Navoiy → Uyigacha ({formatDistanceLabel(order.distanceFromNavoiyKm || 0)}
+                {order.billableDistanceKm ? `, hisob: ${order.billableDistanceKm} km` : ', bepul zona'}):
+              </span>
+              <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                {(order.distanceDeliveryFeeUzs || 0) > 0
+                  ? `${(order.distanceDeliveryFeeUzs || 0).toLocaleString()} so'm`
+                  : "Bepul (0 so'm)"}
+              </span>
+            </div>
+          )}
+          <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 dark:border-slate-700 text-sm">
+            <span className="text-slate-700 dark:text-slate-300 font-semibold">Jami to&apos;lanishi kerak:</span>
+            <span className="font-mono tabular-nums text-xl font-bold text-[#0F294A] dark:text-blue-400">
+              {getCombinedOrderDueUzs(order).toLocaleString()} so&apos;m
+            </span>
+          </div>
+          <p className="text-[11px] text-amber-700 dark:text-amber-400 pt-0.5">
+            To&apos;lov tasdiqlanguncha buyurtma Toshkent omborida saqlanadi, so&apos;ng Navoiydan chiqariladi.
+          </p>
         </div>
 
         <div className="space-y-2">
@@ -1893,7 +2035,7 @@ export const OrdersView: React.FC<{
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="text-slate-600 dark:text-slate-400">2) Kargo to'lovi:</span>
+                            <span className="text-slate-600 dark:text-slate-400">2) Kargo va yetkazish:</span>
                             {(!o.cargoPaymentStatus || o.cargoPaymentStatus === 'pending_weighing') && (
                               <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium">
                                 <Clock size={13} />
@@ -1903,7 +2045,7 @@ export const OrdersView: React.FC<{
                             {o.cargoPaymentStatus === 'unpaid' && (
                               <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-bold font-mono">
                                 <AlertCircle size={13} />
-                                <span>{(o.cargoFeeUzs || 0).toLocaleString()} so'm kutilmoqda</span>
+                                <span>{getCombinedOrderDueUzs(o).toLocaleString()} so&apos;m kutilmoqda</span>
                               </span>
                             )}
                             {o.cargoPaymentStatus === 'verifying' && (
@@ -1915,10 +2057,42 @@ export const OrdersView: React.FC<{
                             {o.cargoPaymentStatus === 'paid' && (
                               <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
                                 <CheckCircle2 size={13} />
-                                <span>To'langan ({o.cargoWeightKg || 0} kg)</span>
+                                <span>To&apos;langan ({o.cargoWeightKg || 0} kg)</span>
                               </span>
                             )}
                           </div>
+
+                          {(o.cargoPaymentStatus === 'unpaid' || o.cargoPaymentStatus === 'verifying' || o.cargoPaymentStatus === 'paid') && (
+                            <div className="text-[11px] space-y-1.5 pt-1 border-t border-slate-200/60 dark:border-slate-800">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-slate-600 dark:text-slate-400">
+                                <span>Kargo: <strong className="font-mono text-slate-800 dark:text-slate-200">{(o.cargoFeeUzs || 0).toLocaleString()} so&apos;m</strong></span>
+                                {(o.deliveryAddressSnapshot || (o.distanceDeliveryFeeUzs || 0) > 0) && (
+                                  <span>
+                                    Yetkazish ({formatDistanceLabel(o.distanceFromNavoiyKm || 0)}):{' '}
+                                    <strong className="font-mono text-slate-800 dark:text-slate-200">
+                                      {(o.distanceDeliveryFeeUzs || 0) > 0
+                                        ? `${(o.distanceDeliveryFeeUzs || 0).toLocaleString()} so'm`
+                                        : 'Bepul'}
+                                    </strong>
+                                  </span>
+                                )}
+                              </div>
+
+                              {(() => {
+                                const holdMeta = getWarehouseHoldMeta(o.warehouseHoldStatus);
+                                return (
+                                  <div className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex flex-wrap items-center justify-between gap-1 ${holdMeta.badgeClass}`}>
+                                    <span>{holdMeta.label}</span>
+                                    {o.warehouseHoldStatus === 'dispatched_navoiy' && o.dispatchedFromNavoiyAt && (
+                                      <span className="font-mono text-[10px]">
+                                        {formatCargoTimestamp(o.dispatchedFromNavoiyAt)}
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+                            </div>
+                          )}
 
                           {o.cargoPaymentStatus === 'unpaid' && (
                             <motion.button
@@ -1932,12 +2106,16 @@ export const OrdersView: React.FC<{
                               className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-sm"
                             >
                               <CreditCard size={14} />
-                              <span>Kargo pulini to'lash ({(o.cargoFeeUzs || 0).toLocaleString()} so'm)</span>
+                              <span>
+                                {(o.distanceDeliveryFeeUzs || 0) > 0
+                                  ? `Kargo + Yetkazish to'lash (${getCombinedOrderDueUzs(o).toLocaleString()} so'm)`
+                                  : `Kargo pulini to'lash (${getCombinedOrderDueUzs(o).toLocaleString()} so'm)`}
+                              </span>
                             </motion.button>
                           )}
                           {o.cargoPaymentStatus === 'verifying' && (
                             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              Yuklagan kargo chekingiz admin tomonidan tekshirilmoqda. Tez orada tasdiqlanadi.
+                              Yuklagan chekingiz admin tomonidan tekshirilmoqda. Buyurtma tasdiqlanguncha Toshkent omborida saqlanadi.
                             </p>
                           )}
                         </div>

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "../index.css";
 import { ServiceWorkerRegistrar } from "@/components/ServiceWorkerRegistrar";
+import { MapsQuotaBanner } from "@/components/MapsQuotaBanner";
 
 export const metadata: Metadata = {
   title: "YUYU Shop — Xitoydan Tovar Keltirish",
@@ -56,6 +57,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         className="bg-[#F8FAFC] text-slate-900 dark:bg-[#0B1120] dark:text-slate-100 antialiased selection:bg-[#0F294A] selection:text-white"
       >
         <ServiceWorkerRegistrar />
+        <MapsQuotaBanner />
         {children}
       </body>
     </html>

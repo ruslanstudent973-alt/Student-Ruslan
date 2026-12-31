@@ -10,7 +10,7 @@ import {
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell
 } from 'recharts';
-import { Product, User, Order, Banner, View, CargoStage } from '../types';
+import { Product, User, Order, Banner, View, CargoStage, SavedAddress } from '../types';
 import {
   CARGO_STAGES,
   normalizeCargoStage,
@@ -23,6 +23,16 @@ import { VipStatusCard, VipTierBadge } from './VipComponents';
 import { getEffectiveVipStatus } from '../utils/vip';
 import { AdminOnlyGate, useAdminAccess } from './AdminOnlyGuard';
 import { DailyBonusCard } from './DailyBonusCard';
+import { SavedAddressesSection } from './SavedAddressesSection';
+import { AdminDistanceSettingsCard } from './AdminDistanceSettingsCard';
+import {
+  calculateDistanceDeliveryFee,
+  formatDistanceLabel,
+  getCombinedOrderDueUzs,
+  getWarehouseHoldMeta,
+  resolveDistanceTariff,
+  type DistanceTariffConfig
+} from '../lib/distanceDelivery';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   extractLocalUzDigits,
@@ -612,6 +622,15 @@ export const ProfileView: React.FC<{
             notify={notify}
           />
 
+          {/* Customer Saved Map Addresses (Navoiy distance delivery picker) */}
+          <SavedAddressesSection
+            user={user}
+            setUser={setUser}
+            safeFetchJSON={safeFetchJSON}
+            notify={notify}
+            playSound={playSound}
+          />
+
           {/* Admin Control Grid — Strictly hidden on devices without verified admin token */}
           <AdminOnlyGate permission="admin_only">
             <section className="yuyu-glass p-6 sm:p-7 rounded-3xl space-y-5">
@@ -1170,20 +1189,29 @@ export const StatsView: React.FC<{
 const AdminOrderCard: React.FC<{
   order: Order;
   t: any;
+  storeConfig?: Record<string, any> | null;
+  safeFetchJSON?: (url: string, options?: RequestInit) => Promise<any>;
   onUpdateStatus: (id: string, status: Order['status'], trackNumber?: string) => void;
   onUpdateCargoStatus?: (id: string, cargoStatus: CargoStage, trackingCode?: string) => Promise<void> | void;
-  onSaveCargoWeighing?: (orderId: string, data: { trackingCode: string; cargoWeightKg: number; cargoRatePerKg: number; cargoMethod: 'avto' | 'avia' }) => Promise<void> | void;
+  onSaveCargoWeighing?: (orderId: string, data: { trackingCode: string; cargoWeightKg: number; cargoRatePerKg: number; cargoMethod: 'avto' | 'avia'; deliveryAddressSnapshot?: SavedAddress | null }) => Promise<void> | void;
   onApproveCargoPayment?: (orderId: string) => Promise<void> | void;
+  onDispatchFromNavoiy?: (orderId: string) => Promise<void> | void;
   onDelete: (id: string) => void;
-}> = ({ order, t, onUpdateStatus, onUpdateCargoStatus, onSaveCargoWeighing, onApproveCargoPayment, onDelete }) => {
+}> = ({ order, t, storeConfig, safeFetchJSON, onUpdateStatus, onUpdateCargoStatus, onSaveCargoWeighing, onApproveCargoPayment, onDispatchFromNavoiy, onDelete }) => {
   const [trackNum, setTrackNum] = useState(order.trackingCode || order.trackNumber || '');
   const [weightInput, setWeightInput] = useState(String(order.cargoWeightKg || '0.5'));
   const [rateInput, setRateInput] = useState(String(order.cargoRatePerKg || '76800'));
   const [cargoMethod, setCargoMethod] = useState<'avto' | 'avia'>(order.cargoMethod || 'avto');
   const [savingCargoWeigh, setSavingCargoWeigh] = useState(false);
   const [approvingCargo, setApprovingCargo] = useState(false);
+  const [dispatchingNavoiy, setDispatchingNavoiy] = useState(false);
   const [updatingStage, setUpdatingStage] = useState<CargoStage | 'track' | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [selectedSnapshot, setSelectedSnapshot] = useState<SavedAddress | null>(
+    order.deliveryAddressSnapshot || null
+  );
+  const [customerAddresses, setCustomerAddresses] = useState<SavedAddress[]>([]);
+  const [loadingCustomerAddrs, setLoadingCustomerAddrs] = useState(false);
 
   const orderedImage =
     order.selectedImage ||
@@ -1199,13 +1227,40 @@ const AdminOrderCard: React.FC<{
   const parsedWeight = parseFloat(weightInput) || 0;
   const parsedRate = parseFloat(rateInput) || 0;
   const calculatedCargoFee = Math.round(parsedWeight * parsedRate);
+  const tariff = resolveDistanceTariff(storeConfig);
+  const calculatedDistanceFee = selectedSnapshot
+    ? calculateDistanceDeliveryFee(selectedSnapshot.distanceFromNavoiyKm || 0, tariff)
+    : null;
+  const calculatedCombinedTotal = calculatedCargoFee + (calculatedDistanceFee?.feeUzs || 0);
+  const holdMeta = getWarehouseHoldMeta(order.warehouseHoldStatus);
 
   useEffect(() => {
     setTrackNum(order.trackingCode || order.trackNumber || '');
     if (order.cargoWeightKg) setWeightInput(String(order.cargoWeightKg));
     if (order.cargoRatePerKg) setRateInput(String(order.cargoRatePerKg));
     if (order.cargoMethod) setCargoMethod(order.cargoMethod);
-  }, [order.trackingCode, order.trackNumber, order.cargoWeightKg, order.cargoRatePerKg, order.cargoMethod]);
+    if (order.deliveryAddressSnapshot) setSelectedSnapshot(order.deliveryAddressSnapshot);
+  }, [order.trackingCode, order.trackNumber, order.cargoWeightKg, order.cargoRatePerKg, order.cargoMethod, order.deliveryAddressSnapshot]);
+
+  const handleLoadCustomerAddresses = async () => {
+    if (!safeFetchJSON || loadingCustomerAddrs) return;
+    const uid = order.userId || order.telegramId || '';
+    if (!uid) return;
+    setLoadingCustomerAddrs(true);
+    try {
+      const res = await safeFetchJSON(`/api/user/addresses?userId=${encodeURIComponent(uid)}&admin=1`);
+      if (res?.success && Array.isArray(res.addresses)) {
+        setCustomerAddresses(res.addresses);
+        if (!selectedSnapshot && res.addresses.length > 0) {
+          setSelectedSnapshot(res.addresses.find((a: SavedAddress) => a.isDefault) || res.addresses[0]);
+        }
+      }
+    } catch {
+      setCustomerAddresses([]);
+    } finally {
+      setLoadingCustomerAddrs(false);
+    }
+  };
 
   const activeStepTsRaw =
     currentCargoStage === 1
@@ -1453,9 +1508,93 @@ const AdminOrderCard: React.FC<{
           </div>
         </div>
 
+        {/* Pinned Map Destination & Distance Delivery Attachment */}
+        <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 p-3 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5">
+              <MapPin size={13} className="text-[#2563EB]" />
+              <span>Xarita manzili (Navoiy → Uyigacha)</span>
+            </span>
+            <button
+              type="button"
+              disabled={loadingCustomerAddrs}
+              onClick={handleLoadCustomerAddresses}
+              className="text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer disabled:opacity-50"
+            >
+              {loadingCustomerAddrs ? "Yuklanmoqda..." : "Mijoz manzillarini olish"}
+            </button>
+          </div>
+
+          {selectedSnapshot ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-medium text-slate-900 dark:text-white truncate">
+                  {selectedSnapshot.label}: {selectedSnapshot.formattedAddress}
+                </p>
+                <p className="text-[11px] font-mono text-slate-500">
+                  Masofa: {formatDistanceLabel(selectedSnapshot.distanceFromNavoiyKm || 0)} · Bepul zona: {tariff.freeDeliveryRadiusKm} km
+                </p>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold shrink-0 ${
+                  calculatedDistanceFee?.isFreeZone
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                }`}
+              >
+                {calculatedDistanceFee?.isFreeZone
+                  ? "Bepul (0 so'm)"
+                  : `+${(calculatedDistanceFee?.feeUzs || 0).toLocaleString()} so'm`}
+              </span>
+            </div>
+          ) : (
+            <p className="text-[11px] text-slate-500">
+              Xaritadan manzil biriktirilmagan (0 so&apos;m — olib ketish / Navoiy ichi).
+            </p>
+          )}
+
+          {customerAddresses.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {customerAddresses.map((addr) => (
+                <button
+                  key={addr.id}
+                  type="button"
+                  onClick={() => setSelectedSnapshot(addr)}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold border cursor-pointer ${
+                    selectedSnapshot?.id === addr.id
+                      ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {addr.label} ({formatDistanceLabel(addr.distanceFromNavoiyKm || 0)})
+                </button>
+              ))}
+              {selectedSnapshot && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSnapshot(null)}
+                  className="px-2 py-1 rounded-lg text-[10px] text-slate-500 hover:text-red-600 cursor-pointer"
+                >
+                  Bekor qilish
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <div className="text-xs font-mono">
-            Hisoblangan kargo: <span className="font-bold text-[#2563EB] dark:text-blue-400">{calculatedCargoFee.toLocaleString()} so'm</span> ({parsedWeight} kg × {parsedRate.toLocaleString()} so'm)
+          <div className="text-xs font-mono space-y-0.5">
+            <div>
+              Kargo: <span className="font-bold text-slate-900 dark:text-white">{calculatedCargoFee.toLocaleString()} so&apos;m</span> ({parsedWeight} kg × {parsedRate.toLocaleString()})
+              {calculatedDistanceFee && (
+                <span className="text-slate-500">
+                  {' '}+ Masofa: <strong className="text-slate-900 dark:text-white">{calculatedDistanceFee.feeUzs.toLocaleString()} so&apos;m</strong>
+                </span>
+              )}
+            </div>
+            <div className="text-sm font-bold text-[#2563EB] dark:text-blue-400">
+              Jami birga to&apos;lov: {calculatedCombinedTotal.toLocaleString()} so&apos;m
+            </div>
           </div>
           <button
             type="button"
@@ -1468,18 +1607,52 @@ const AdminOrderCard: React.FC<{
                   trackingCode: trackNum.trim(),
                   cargoWeightKg: parsedWeight,
                   cargoRatePerKg: parsedRate,
-                  cargoMethod
+                  cargoMethod,
+                  deliveryAddressSnapshot: selectedSnapshot
                 });
               } finally {
                 setSavingCargoWeigh(false);
               }
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#2563EB] hover:bg-blue-600 text-white rounded-xl text-xs font-semibold transition-colors shadow-sm"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#2563EB] hover:bg-blue-600 text-white rounded-xl text-xs font-semibold transition-colors shadow-sm cursor-pointer"
           >
             {savingCargoWeigh ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
             <span>Saqlash va Mijozga yuborish</span>
           </button>
         </div>
+
+        {/* Warehouse Hold Status & Manual Navoiy Dispatch Button */}
+        {(order.cargoPaymentStatus === 'unpaid' || order.cargoPaymentStatus === 'verifying' || order.cargoPaymentStatus === 'paid') && (
+          <div className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs ${holdMeta.badgeClass}`}>
+            <div className="space-y-0.5">
+              <p className="font-bold">{holdMeta.label}</p>
+              <p className="text-[11px] opacity-90">{holdMeta.description}</p>
+            </div>
+            {order.cargoPaymentStatus === 'paid' && order.warehouseHoldStatus !== 'dispatched_navoiy' && onDispatchFromNavoiy && (
+              <button
+                type="button"
+                disabled={dispatchingNavoiy}
+                onClick={async () => {
+                  setDispatchingNavoiy(true);
+                  try {
+                    await onDispatchFromNavoiy(order.id);
+                  } finally {
+                    setDispatchingNavoiy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 dark:hover:bg-blue-500 text-white rounded-xl text-xs font-semibold transition-colors shadow-sm whitespace-nowrap cursor-pointer disabled:opacity-60"
+              >
+                {dispatchingNavoiy ? <Loader2 size={13} className="animate-spin" /> : <Truck size={13} />}
+                <span>Navoiydan chiqarish</span>
+              </button>
+            )}
+            {order.warehouseHoldStatus === 'dispatched_navoiy' && order.dispatchedFromNavoiyAt && (
+              <span className="font-mono text-[11px] font-semibold">
+                {formatCargoTimestamp(order.dispatchedFromNavoiyAt)}
+              </span>
+            )}
+          </div>
+        )}
 
         {(order.cargoReceiptUrl || order.cargoPaymentStatus === 'verifying') && (
           <div className="pt-3 border-t border-slate-200/60 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -1490,8 +1663,10 @@ const AdminOrderCard: React.FC<{
                 </a>
               )}
               <div className="space-y-0.5 text-xs">
-                <p className="font-semibold text-slate-900 dark:text-white">Mijoz kargo chekini yukladi</p>
-                <p className="text-slate-500 font-mono">Summa: {(order.cargoFeeUzs || calculatedCargoFee).toLocaleString()} so'm</p>
+                <p className="font-semibold text-slate-900 dark:text-white">Mijoz birlashgan chekni yukladi</p>
+                <p className="text-slate-500 font-mono">
+                  Summa: {(getCombinedOrderDueUzs(order) || calculatedCombinedTotal).toLocaleString()} so&apos;m
+                </p>
               </div>
             </div>
 
@@ -1508,15 +1683,15 @@ const AdminOrderCard: React.FC<{
                     setApprovingCargo(false);
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-colors shadow-sm whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition-colors shadow-sm whitespace-nowrap cursor-pointer"
               >
                 {approvingCargo ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
-                <span>Kargo to'lovini tasdiqlash</span>
+                <span>To&apos;lovni tasdiqlash</span>
               </button>
             ) : (
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                 <CheckCircle2 size={14} />
-                <span>Kargo to'lovi tasdiqlangan</span>
+                <span>To&apos;lov tasdiqlangan</span>
               </span>
             )}
           </div>
@@ -1649,23 +1824,36 @@ const AdminOrderCard: React.FC<{
 export const AdminOrdersView: React.FC<{
   t: any;
   orders: Order[];
+  storeConfig?: Record<string, any> | null;
+  safeFetchJSON?: (url: string, options?: RequestInit) => Promise<any>;
+  notify?: (msg: string, type?: 'success' | 'error' | 'info') => void;
+  onStoreConfigUpdated?: (next: DistanceTariffConfig) => void;
   onUpdateStatus: (id: string, status: Order['status'], trackNumber?: string) => void;
   onUpdateCargoStatus?: (id: string, cargoStatus: CargoStage, trackingCode?: string) => Promise<void> | void;
-  onSaveCargoWeighing?: (orderId: string, data: { trackingCode: string; cargoWeightKg: number; cargoRatePerKg: number; cargoMethod: 'avto' | 'avia' }) => Promise<void> | void;
+  onSaveCargoWeighing?: (orderId: string, data: { trackingCode: string; cargoWeightKg: number; cargoRatePerKg: number; cargoMethod: 'avto' | 'avia'; deliveryAddressSnapshot?: SavedAddress | null }) => Promise<void> | void;
   onApproveCargoPayment?: (orderId: string) => Promise<void> | void;
+  onDispatchFromNavoiy?: (orderId: string) => Promise<void> | void;
   onDelete: (id: string) => void;
   onBack: () => void;
   playSound: () => void;
-}> = ({ t, orders, onUpdateStatus, onUpdateCargoStatus, onSaveCargoWeighing, onApproveCargoPayment, onDelete, onBack, playSound }) => (
+}> = ({ t, orders, storeConfig, safeFetchJSON, notify, onStoreConfigUpdated, onUpdateStatus, onUpdateCargoStatus, onSaveCargoWeighing, onApproveCargoPayment, onDispatchFromNavoiy, onDelete, onBack, playSound }) => (
   <div className="space-y-8">
     <PageHeader
       title={t.adminOrders}
-      subtitle={`Jami ${orders.length} ta buyurtma · 1 bosishda kargo bosqichi va to'lovlarini boshqarish`}
+      subtitle={`Jami ${orders.length} ta buyurtma · 1 bosishda kargo bosqichi, masofa yetkazish va Navoiydan chiqarish`}
       onBack={() => {
         playSound();
         onBack();
       }}
     />
+    {safeFetchJSON && notify && (
+      <AdminDistanceSettingsCard
+        storeConfig={storeConfig}
+        safeFetchJSON={safeFetchJSON}
+        notify={notify}
+        onSaved={onStoreConfigUpdated}
+      />
+    )}
     {orders.length === 0 ? (
       <div className="yuyu-glass rounded-3xl py-16 text-center text-sm text-slate-400">
         Hali buyurtmalar kelib tushmagan.
@@ -1677,10 +1865,13 @@ export const AdminOrdersView: React.FC<{
             <AdminOrderCard
               order={order}
               t={t}
+              storeConfig={storeConfig}
+              safeFetchJSON={safeFetchJSON}
               onUpdateStatus={onUpdateStatus}
               onUpdateCargoStatus={onUpdateCargoStatus}
               onSaveCargoWeighing={onSaveCargoWeighing}
               onApproveCargoPayment={onApproveCargoPayment}
+              onDispatchFromNavoiy={onDispatchFromNavoiy}
               onDelete={onDelete}
             />
           </StaggerItem>

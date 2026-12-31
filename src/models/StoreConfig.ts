@@ -24,6 +24,11 @@ export interface IStoreConfigDocument {
   authShowcaseImageUrl: string;
   deliveryRates: IDeliveryRateItem[];
   auctionPresetImages: IAuctionPresetImageItem[];
+  navoiyHubLat: number;
+  navoiyHubLng: number;
+  navoiyHubLabel: string;
+  freeDeliveryRadiusKm: number;
+  distanceRatePerKmUzs: number;
   updatedAt?: Date;
 }
 
@@ -74,6 +79,11 @@ const StoreConfigSchema = new Schema<IStoreConfigDocument>(
       type: [AuctionPresetImageSchema],
       default: [],
     },
+    navoiyHubLat: { type: Number, default: 40.1039 },
+    navoiyHubLng: { type: Number, default: 65.3688 },
+    navoiyHubLabel: { type: String, default: "Navoiy shahar markaziy punkti", trim: true },
+    freeDeliveryRadiusKm: { type: Number, default: 25, min: 0, max: 200 },
+    distanceRatePerKmUzs: { type: Number, default: 1000, min: 0 },
   },
   {
     timestamps: true,

@@ -1,5 +1,5 @@
 import mongoose, { Schema, type Model } from "mongoose";
-import type { VipTier } from "@/types";
+import type { VipTier, SavedAddress } from "@/types";
 
 export interface IUserDocument {
   username: string;
@@ -21,6 +21,7 @@ export interface IUserDocument {
   discountPoints: number;
   isSubscribedVip: boolean;
   vipExpiresAt?: string | null;
+  savedAddresses?: SavedAddress[];
   createdAt?: number;
 }
 
@@ -128,6 +129,27 @@ const UserSchema = new Schema<IUserDocument>(
     vipExpiresAt: {
       type: String,
       default: null,
+    },
+    savedAddresses: {
+      type: [
+        new Schema<SavedAddress>(
+          {
+            id: { type: String, required: true, trim: true },
+            label: { type: String, required: true, trim: true, maxlength: 40 },
+            formattedAddress: { type: String, required: true, trim: true, maxlength: 300 },
+            region: { type: String, default: "", trim: true, maxlength: 100 },
+            district: { type: String, default: "", trim: true, maxlength: 100 },
+            landmark: { type: String, default: "", trim: true, maxlength: 200 },
+            lat: { type: Number, required: true },
+            lng: { type: Number, required: true },
+            distanceFromNavoiyKm: { type: Number, default: 0, min: 0 },
+            isDefault: { type: Boolean, default: false },
+            updatedAt: { type: String, default: () => new Date().toISOString() },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
     },
     createdAt: {
       type: Number,

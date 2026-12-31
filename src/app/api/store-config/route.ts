@@ -118,6 +118,23 @@ export async function POST(request: NextRequest) {
           price: Math.max(0, Number(r.price)),
         }));
     }
+    if (Number.isFinite(Number(body.navoiyHubLat))) {
+      const lat = Number(body.navoiyHubLat);
+      if (lat >= 37 && lat <= 46) updateFields.navoiyHubLat = lat;
+    }
+    if (Number.isFinite(Number(body.navoiyHubLng))) {
+      const lng = Number(body.navoiyHubLng);
+      if (lng >= 55 && lng <= 74) updateFields.navoiyHubLng = lng;
+    }
+    if (typeof body.navoiyHubLabel === "string" && body.navoiyHubLabel.trim()) {
+      updateFields.navoiyHubLabel = body.navoiyHubLabel.trim().slice(0, 120);
+    }
+    if (body.freeDeliveryRadiusKm !== undefined && Number.isFinite(Number(body.freeDeliveryRadiusKm))) {
+      updateFields.freeDeliveryRadiusKm = Math.min(200, Math.max(0, Number(body.freeDeliveryRadiusKm)));
+    }
+    if (body.distanceRatePerKmUzs !== undefined && Number.isFinite(Number(body.distanceRatePerKmUzs))) {
+      updateFields.distanceRatePerKmUzs = Math.min(100000, Math.max(0, Math.round(Number(body.distanceRatePerKmUzs))));
+    }
 
     const saved = await StoreConfigModel.findOneAndUpdate(
       { id: "default" },
