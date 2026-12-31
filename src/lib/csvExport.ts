@@ -33,12 +33,15 @@ export function getPreviousDayKey(dayKey: string): string {
   return dt.toISOString().slice(0, 10);
 }
 
+// Special non-cash discount currency: 1 Skidka ball = 100 so'm discount (VIP only, never withdrawable cash)
+export const SKIDKA_POINT_VALUE_UZS = 100;
+
 export const DAILY_BONUS_SCHEDULE = [
-  { day: 1, amount: 1000, label: "1-kun" },
-  { day: 2, amount: 1500, label: "2-kun" },
-  { day: 3, amount: 2000, label: "3-kun" },
-  { day: 4, amount: 2500, label: "4-kun" },
-  { day: 5, amount: 3000, label: "5-kun" },
-  { day: 6, amount: 4000, label: "6-kun" },
-  { day: 7, amount: 6000, label: "7-kun" },
+  { day: 1, amount: 10, label: "1-kun" },
+  { day: 2, amount: 15, label: "2-kun" },
+  { day: 3, amount: 20, label: "3-kun" },
+  { day: 4, amount: 25, label: "4-kun" },
+  { day: 5, amount: 30, label: "5-kun" },
+  { day: 6, amount: 40, label: "6-kun" },
+  { day: 7, amount: 60, label: "7-kun" },
 ] as const;

@@ -18,6 +18,7 @@ export interface IUserDocument {
   vipTier: VipTier;
   totalSpent: number;
   cashbackBalance: number;
+  discountPoints: number;
   isSubscribedVip: boolean;
   vipExpiresAt?: string | null;
   createdAt?: number;
@@ -111,6 +112,11 @@ const UserSchema = new Schema<IUserDocument>(
       min: 0,
     },
     cashbackBalance: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    discountPoints: {
       type: Number,
       default: 0,
       min: 0,

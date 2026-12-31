@@ -50,6 +50,8 @@ export interface IOrderDocument {
   address?: string;
   cashbackUsed?: number;
   cashbackEarned?: number;
+  discountPointsUsed?: number;
+  discountPointsValueUzs?: number;
   vipRewardApplied?: boolean;
   referredBy?: string | null;
   referredAffiliateId?: string | null;
@@ -229,6 +231,16 @@ const OrderSchema = new Schema<IOrderDocument>(
     cashbackEarned: {
       type: Number,
       default: 0,
+    },
+    discountPointsUsed: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    discountPointsValueUzs: {
+      type: Number,
+      default: 0,
+      min: 0,
     },
     vipRewardApplied: {
       type: Boolean,

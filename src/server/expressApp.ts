@@ -1627,18 +1627,50 @@ router.post("/orders", async (req, res) => {
       });
     }
 
+    const requestedDiscountPoints = Math.max(0, Math.round(Number(rawOrder.discountPointsUsed) || 0));
     let appliedCashback = 0;
-    if (requestedCashback > 0 && rawOrder.userId) {
+    let appliedDiscountPoints = 0;
+    let appliedDiscountPointsValueUzs = 0;
+    if ((requestedCashback > 0 || requestedDiscountPoints > 0) && rawOrder.userId) {
       const user = await db.collection("users").findOne({
         $or: [{ telegramId: rawOrder.userId }, { phoneNumber: rawOrder.userId }]
       });
       if (user) {
-        const available = Math.max(0, Number(user.cashbackBalance) || 0);
-        appliedCashback = Math.min(available, requestedCashback);
-        if (appliedCashback > 0) {
+        const updateSet: Record<string, number> = {};
+        if (requestedCashback > 0) {
+          const available = Math.max(0, Number(user.cashbackBalance) || 0);
+          appliedCashback = Math.min(available, requestedCashback);
+          if (appliedCashback > 0) {
+            updateSet.cashbackBalance = Math.max(0, available - appliedCashback);
+          }
+        }
+        // Special Skidka ball currency can only be redeemed by VIP subscribers (SILVER, GOLD, DIAMOND — NOT NONE)
+        if (requestedDiscountPoints > 0) {
+          const vipInfo = computeServerVipPayload(user);
+          if (vipInfo.vipTier !== "NONE") {
+            const availPts = Math.max(0, Math.round(Number(user.discountPoints) || 0));
+            appliedDiscountPoints = Math.min(availPts, requestedDiscountPoints);
+            if (appliedDiscountPoints > 0) {
+              appliedDiscountPointsValueUzs = appliedDiscountPoints * 100;
+              updateSet.discountPoints = Math.max(0, availPts - appliedDiscountPoints);
+              await db.collection("bonusLedger").insertOne({
+                id: `BNS-USE-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                userId: String(rawOrder.userId),
+                dayKey: new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10),
+                streakDay: 1,
+                amount: -appliedDiscountPoints,
+                currency: "SKIDKA_BALL",
+                type: "bonus_used",
+                note: `Buyurtma #${orderId} uchun skidka ishlatildi`,
+                createdAtMs: Date.now()
+              }).catch(() => {});
+            }
+          }
+        }
+        if (Object.keys(updateSet).length > 0) {
           await db.collection("users").updateOne(
             { _id: user._id },
-            { $set: { cashbackBalance: Math.max(0, available - appliedCashback) } }
+            { $set: updateSet }
           );
         }
       }
@@ -1702,6 +1734,8 @@ router.post("/orders", async (req, res) => {
       },
       cashbackUsed: appliedCashback,
       cashbackEarned: 0,
+      discountPointsUsed: appliedDiscountPoints,
+      discountPointsValueUzs: appliedDiscountPointsValueUzs,
       bundleDiscount: Math.max(0, Math.round(Number(rawOrder.bundleDiscount) || 0)),
       bundleIds: Array.isArray(rawOrder.bundleIds) ? rawOrder.bundleIds.map(String).slice(0, 10) : [],
       vipRewardApplied: false

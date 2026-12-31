@@ -6,6 +6,7 @@ export interface IBonusLedgerDocument {
   dayKey: string; // YYYY-MM-DD in Asia/Tashkent
   streakDay: number; // 1..7
   amount: number;
+  currency?: "SKIDKA_BALL";
   type: "daily_checkin" | "bonus_used" | "bonus_refund";
   note: string;
   createdAtMs: number;
@@ -19,6 +20,7 @@ const BonusLedgerSchema = new Schema<IBonusLedgerDocument>(
     dayKey: { type: String, required: true, index: true, trim: true },
     streakDay: { type: Number, default: 1, min: 1, max: 7 },
     amount: { type: Number, required: true },
+    currency: { type: String, default: "SKIDKA_BALL" },
     type: {
       type: String,
       enum: ["daily_checkin", "bonus_used", "bonus_refund"],

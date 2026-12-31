@@ -803,7 +803,8 @@ const App: React.FC<{
     address: string,
     finalPrice?: number,
     usedPromo?: string,
-    cashbackUsed?: number
+    cashbackUsed?: number,
+    discountPointsUsed?: number
   ) => {
     if (!currentUser || !pendingOrderData) return;
     const {
@@ -885,6 +886,8 @@ const App: React.FC<{
       receiptImage,
       address,
       cashbackUsed: Math.max(0, Math.round(cashbackUsed || 0)),
+      discountPointsUsed: Math.max(0, Math.round(discountPointsUsed || 0)),
+      discountPointsValueUzs: Math.max(0, Math.round(discountPointsUsed || 0)) * 100,
       bundleDiscount: Math.max(0, Math.round(bundleDiscount || 0)),
       bundleIds: Array.isArray(bundleIds) ? bundleIds : [],
       referredBy: getStoredAffiliateRef() || undefined
@@ -1644,9 +1647,9 @@ const App: React.FC<{
             promoCodes={promoCodes}
             currentUser={currentUser}
             storeConfig={storeConfig}
-            onConfirm={(r, addr, finalPrice, usedPromo, cashbackUsed) => {
+            onConfirm={(r, addr, finalPrice, usedPromo, cashbackUsed, discountPointsUsed) => {
               playClickSound();
-              processPayment(r, addr, finalPrice, usedPromo, cashbackUsed);
+              processPayment(r, addr, finalPrice, usedPromo, cashbackUsed, discountPointsUsed);
             }}
             onBack={() =>
               navigate(

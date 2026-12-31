@@ -579,7 +579,14 @@ export const PaymentView: React.FC<{
   selectedColorImage?: string;
   items?: any[];
   bundleDiscount?: number;
-  onConfirm: (receipt: string, addr: string, finalPrice: number, usedPromo?: string, cashbackUsed?: number) => void;
+  onConfirm: (
+    receipt: string,
+    addr: string,
+    finalPrice: number,
+    usedPromo?: string,
+    cashbackUsed?: number,
+    discountPointsUsed?: number
+  ) => void;
   onBack: () => void;
   playSound: () => void;
   promoCodes: any[];
@@ -638,6 +645,7 @@ export const PaymentView: React.FC<{
   const [selectedRegion, setSelectedRegion] = useState(activeDeliveryRates[0]?.region || DELIVERY_RATES[0].region);
   const [rawDeliveryPrice, setRawDeliveryPrice] = useState(0);
   const [useCashback, setUseCashback] = useState(false);
+  const [useDiscountPoints, setUseDiscountPoints] = useState(false);
 
   const timerRef = useRef<number | null>(null);
   const hasSubmittedRef = useRef(false);
@@ -688,9 +696,21 @@ export const PaymentView: React.FC<{
     Math.round(basePrice * (1 - discount) + deliveryPrice)
   );
   const availableCashback = vipInfo.cashbackBalance;
+  const availableDiscountPoints = vipInfo.isVip
+    ? Math.max(0, Math.round(Number(currentUser?.discountPoints) || 0))
+    : 0;
+  const pointValueUzs = 100;
+  const maxPointsByOrder = Math.floor(subtotalBeforeCashback / pointValueUzs);
+  const discountPointsApplied =
+    useDiscountPoints && vipInfo.isVip && availableDiscountPoints > 0
+      ? Math.min(availableDiscountPoints, maxPointsByOrder)
+      : 0;
+  const discountPointsValueUzs = discountPointsApplied * pointValueUzs;
+
+  const subtotalAfterPoints = Math.max(0, subtotalBeforeCashback - discountPointsValueUzs);
   const cashbackApplied =
-    useCashback && availableCashback > 0 ? Math.min(availableCashback, subtotalBeforeCashback) : 0;
-  const finalPrice = Math.max(0, subtotalBeforeCashback - cashbackApplied);
+    useCashback && availableCashback > 0 ? Math.min(availableCashback, subtotalAfterPoints) : 0;
+  const finalPrice = Math.max(0, subtotalAfterPoints - cashbackApplied);
   const expectedCashbackEarn = Math.round(finalPrice * vipInfo.cashbackRate);
 
   const handleApplyPromo = () => {
@@ -760,7 +780,14 @@ export const PaymentView: React.FC<{
         }
         if (!hasSubmittedRef.current) {
           hasSubmittedRef.current = true;
-          onConfirm(receipt || '', fullAddress, finalPrice, appliedPromo || undefined, cashbackApplied);
+          onConfirm(
+            receipt || '',
+            fullAddress,
+            finalPrice,
+            appliedPromo || undefined,
+            cashbackApplied,
+            discountPointsApplied
+          );
         }
       }
     }, step);
@@ -953,6 +980,94 @@ export const PaymentView: React.FC<{
               )}
             </div>
 
+            {/* VIP-Only Non-Cash Skidka Ball Discount Toggle */}
+            {vipInfo.isVip && availableDiscountPoints > 0 && (
+              <div className="pt-5 border-t border-slate-100 dark:border-slate-800">
+                <div className="p-4 rounded-xl bg-[#070B14] border border-cyan-400/50 text-white flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-cyan-400/15 border border-cyan-400/40 text-cyan-300 flex items-center justify-center shrink-0">
+                      <Crown size={17} />
+                    </div>
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-bold text-white">Skidka ballarini ishlatish (VIP)</p>
+                      <p className="text-xs text-slate-400 font-mono tabular-nums">
+                        Mavjud:{' '}
+                        <span className="text-cyan-300 font-bold">
+                          {availableDiscountPoints.toLocaleString()} ball
+                        </span>{' '}
+                        (≈ {(availableDiscountPoints * pointValueUzs).toLocaleString()} so'm chegirma)
+                      </p>
+                      <p className="text-[10px] text-slate-400">
+                        Pul emas — faqat VIP buyurtma chegirmasi uchun
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={useDiscountPoints}
+                    onClick={() => {
+                      playSound();
+                      setUseDiscountPoints((prev) => !prev);
+                    }}
+                    className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
+                      useDiscountPoints ? 'bg-cyan-400' : 'bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white transition-transform ${
+                        useDiscountPoints ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* VIP-Only Non-Cash Skidka Ball Discount Toggle */}
+            {vipInfo.isVip && availableDiscountPoints > 0 && (
+              <div className="pt-5 border-t border-slate-100 dark:border-slate-800">
+                <div className="p-4 rounded-xl bg-[#070B14] border border-cyan-400/50 text-white flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-lg bg-cyan-400/15 border border-cyan-400/40 text-cyan-300 flex items-center justify-center shrink-0">
+                      <Crown size={17} />
+                    </div>
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-bold text-white">Skidka ballarini ishlatish (VIP)</p>
+                      <p className="text-xs text-slate-400 font-mono tabular-nums">
+                        Mavjud:{' '}
+                        <span className="text-cyan-300 font-bold">
+                          {availableDiscountPoints.toLocaleString()} ball
+                        </span>{' '}
+                        (≈ {(availableDiscountPoints * pointValueUzs).toLocaleString()} so'm chegirma)
+                      </p>
+                      <p className="text-[10px] text-slate-400">
+                        Pul emas — faqat VIP buyurtma chegirmasi uchun
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={useDiscountPoints}
+                    onClick={() => {
+                      playSound();
+                      setUseDiscountPoints((prev) => !prev);
+                    }}
+                    className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
+                      useDiscountPoints ? 'bg-cyan-400' : 'bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white transition-transform ${
+                        useDiscountPoints ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Cashback Usage Toggle */}
             {availableCashback > 0 && (
               <div className="pt-5 border-t border-slate-100 dark:border-slate-800">
@@ -1144,6 +1259,22 @@ export const PaymentView: React.FC<{
                   {deliveryPrice === 0 ? 'Bepul' : `${deliveryPrice.toLocaleString()} so'm`}
                 </span>
               </div>
+              {discountPointsValueUzs > 0 && (
+                <div className="flex justify-between text-cyan-700 dark:text-cyan-400 font-medium">
+                  <span>Skidka ball ({discountPointsApplied} ball)</span>
+                  <span className="font-mono tabular-nums font-semibold">
+                    -{discountPointsValueUzs.toLocaleString()} so'm
+                  </span>
+                </div>
+              )}
+              {discountPointsValueUzs > 0 && (
+                <div className="flex justify-between text-cyan-700 dark:text-cyan-400 font-medium">
+                  <span>Skidka ball ({discountPointsApplied} ball)</span>
+                  <span className="font-mono tabular-nums font-semibold">
+                    -{discountPointsValueUzs.toLocaleString()} so'm
+                  </span>
+                </div>
+              )}
               {cashbackApplied > 0 && (
                 <div className="flex justify-between text-amber-600 dark:text-amber-400 font-medium">
                   <span>Ishlatilgan keshbek</span>

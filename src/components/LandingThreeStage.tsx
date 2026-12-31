@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { useScroll, useSpring, useTransform } from 'framer-motion';
+import { motion, useScroll, useSpring, useTransform } from 'framer-motion';
 
 interface LandingThreeStageProps {
   reducedMotion?: boolean;
@@ -129,6 +129,9 @@ export const LandingThreeStage: React.FC<LandingThreeStageProps> = ({
     [0, 0.24, 0.48, 0.7, 0.88, 1],
     [0, 1.05, 2.25, 3.55, 4.75, 5.65]
   );
+  const ambientWaveY = useTransform(smoothScrollProgress, [0, 1], [0, -70]);
+  const ambientRingScale = useTransform(smoothScrollProgress, [0, 0.5, 1], [1, 1.18, 0.96]);
+  const ambientShapeY = useTransform(smoothScrollProgress, [0, 1], [0, 95]);
 
   const motionTracksRef = useRef({
     smoothScrollProgress,
@@ -858,14 +861,90 @@ export const LandingThreeStage: React.FC<LandingThreeStageProps> = ({
         <div ref={mountRef} className="w-full h-full" />
       ) : (
         <div className="w-full h-full relative overflow-hidden">
-          <div className="absolute -top-24 -left-20 w-[34rem] h-[34rem] rounded-full bg-[radial-gradient(circle,rgba(186,230,253,0.55)_0%,rgba(186,230,253,0)_70%)]" />
-          <div className="absolute bottom-[-10%] right-[-8%] w-[38rem] h-[38rem] rounded-full bg-[radial-gradient(circle,rgba(219,234,254,0.68)_0%,rgba(219,234,254,0)_70%)]" />
-          <div className="absolute top-[28%] left-[38%] w-[28rem] h-[28rem] rounded-full bg-[radial-gradient(circle,rgba(224,231,255,0.55)_0%,rgba(224,231,255,0)_70%)]" />
-          <div className="absolute top-1/2 left-[46%] -translate-x-1/2 -translate-y-1/2 w-80 h-80 rounded-full border border-sky-200/60" />
-          <div className="absolute top-1/2 left-[46%] -translate-x-1/2 -translate-y-1/2 w-[26rem] h-[26rem] rounded-full border border-blue-200/45" />
+          {/* Drifting Aurora Light Orbs (60fps GPU-composited) */}
+          <div className="ambient-orb-a absolute -top-28 -left-24 w-[38rem] h-[38rem] rounded-full bg-[radial-gradient(circle,rgba(186,230,253,0.62)_0%,rgba(186,230,253,0)_68%)]" />
+          <div className="ambient-orb-b absolute bottom-[-14%] right-[-10%] w-[44rem] h-[44rem] rounded-full bg-[radial-gradient(circle,rgba(191,219,254,0.68)_0%,rgba(191,219,254,0)_68%)]" />
+          <div className="ambient-orb-c absolute top-[24%] left-[36%] w-[32rem] h-[32rem] rounded-full bg-[radial-gradient(circle,rgba(224,231,255,0.62)_0%,rgba(224,231,255,0)_70%)]" />
+
+          {/* Concentric Orbital Glass Rings */}
+          <motion.div
+            style={reducedMotion ? undefined : { scale: ambientRingScale }}
+            className="absolute inset-0"
+          >
+            <div className="auth-ring-spin absolute top-[48%] left-[44%] w-[24rem] h-[24rem] sm:w-[32rem] sm:h-[32rem] rounded-full border border-sky-300/40">
+              <span className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-white shadow-[0_0_16px_rgba(56,189,248,0.65)] border border-sky-200" />
+            </div>
+            <div className="auth-ring-spin-reverse absolute top-[48%] left-[44%] w-[34rem] h-[34rem] sm:w-[44rem] sm:h-[44rem] rounded-full border border-dashed border-blue-200/50">
+              <span className="absolute bottom-8 right-10 w-2.5 h-2.5 rounded-full bg-sky-200/90 shadow-[0_0_12px_rgba(14,165,233,0.45)]" />
+            </div>
+          </motion.div>
+
+          {/* Floating Translucent Glass Geometric Shapes */}
+          <motion.div
+            style={reducedMotion ? undefined : { y: ambientShapeY }}
+            className="absolute inset-0"
+          >
+            <div className="auth-shape-float absolute top-[18%] left-[12%] w-16 h-16 sm:w-20 sm:h-20 rounded-3xl border border-white/85 bg-gradient-to-br from-white/70 to-sky-100/40 backdrop-blur-md shadow-[0_20px_48px_-16px_rgba(15,41,74,0.14)] rotate-12" />
+            <div className="auth-shape-float-alt absolute top-[62%] left-[8%] w-12 h-12 sm:w-14 sm:h-14 rounded-full border border-white/80 bg-gradient-to-tr from-sky-100/60 to-white/75 backdrop-blur-md shadow-[0_16px_40px_-14px_rgba(2,132,199,0.16)]" />
+            <div className="auth-shape-float-alt hidden sm:block absolute top-[20%] right-[9%] w-14 h-14 rounded-2xl border border-white/85 bg-gradient-to-br from-white/75 to-indigo-100/45 backdrop-blur-md shadow-[0_18px_42px_-16px_rgba(15,41,74,0.14)] -rotate-12" />
+            <div className="auth-shape-float hidden md:block absolute bottom-[22%] right-[14%] w-20 h-20 rounded-full border border-white/80 bg-gradient-to-br from-white/65 via-sky-50/55 to-blue-100/45 backdrop-blur-md shadow-[0_22px_50px_-18px_rgba(15,41,74,0.14)]" />
+          </motion.div>
+
+          {/* Layered Flowing Silk Waves at Bottom Edge */}
+          <motion.div
+            style={reducedMotion ? undefined : { y: ambientWaveY }}
+            className="absolute inset-x-0 bottom-[-6%] h-[42vh] min-h-[260px]"
+          >
+            <svg
+              viewBox="0 0 1440 360"
+              preserveAspectRatio="none"
+              className="auth-wave-a absolute bottom-0 left-[-8%] w-[116%] h-full opacity-75"
+            >
+              <defs>
+                <linearGradient id="yuyuWaveGradA" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stopColor="rgba(186,230,253,0.42)" />
+                  <stop offset="50%" stopColor="rgba(224,242,254,0.28)" />
+                  <stop offset="100%" stopColor="rgba(199,210,254,0.34)" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M0,190 C240,110 460,265 740,185 C1010,108 1220,230 1440,150 L1440,360 L0,360 Z"
+                fill="url(#yuyuWaveGradA)"
+              />
+            </svg>
+            <svg
+              viewBox="0 0 1440 360"
+              preserveAspectRatio="none"
+              className="auth-wave-b absolute bottom-0 left-[-8%] w-[116%] h-[88%] opacity-85"
+            >
+              <defs>
+                <linearGradient id="yuyuWaveGradB" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="rgba(255,255,255,0.68)" />
+                  <stop offset="52%" stopColor="rgba(219,234,254,0.48)" />
+                  <stop offset="100%" stopColor="rgba(255,255,255,0.62)" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M0,220 C320,280 540,140 840,210 C1120,275 1290,165 1440,215 L1440,360 L0,360 Z"
+                fill="url(#yuyuWaveGradB)"
+              />
+            </svg>
+          </motion.div>
         </div>
       )}
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_22%_18%,rgba(255,255,255,0.55),transparent_58%),radial-gradient(circle_at_82%_78%,rgba(224,242,254,0.45),transparent_55%)]" />
+      {/* Subtle Silk Wave Overlay Even on WebGL Devices for Unified Horizon Polish */}
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_22%_18%,rgba(255,255,255,0.52),transparent_58%),radial-gradient(circle_at_82%_78%,rgba(224,242,254,0.38),transparent_55%)]" />
+      <div
+        className="absolute inset-0 opacity-[0.22]"
+        style={{
+          backgroundImage:
+            'radial-gradient(rgba(15,41,74,0.14) 1px, transparent 1px)',
+          backgroundSize: '28px 28px',
+          maskImage: 'radial-gradient(ellipse 80% 70% at 50% 42%, #000 10%, transparent 78%)',
+          WebkitMaskImage:
+            'radial-gradient(ellipse 80% 70% at 50% 42%, #000 10%, transparent 78%)',
+        }}
+      />
     </div>
   );
 };

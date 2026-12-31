@@ -113,6 +113,8 @@ export interface Order {
   address?: string;
   cashbackUsed?: number;
   cashbackEarned?: number;
+  discountPointsUsed?: number;
+  discountPointsValueUzs?: number;
   bundleDiscount?: number;
   bundleIds?: string[];
   vipRewardApplied?: boolean;
@@ -161,6 +163,7 @@ export interface BonusLedgerEntry {
   dayKey: string;
   streakDay: number;
   amount: number;
+  currency?: 'SKIDKA_BALL';
   type: 'daily_checkin' | 'bonus_used' | 'bonus_refund';
   note: string;
   createdAtMs: number;
@@ -172,6 +175,11 @@ export interface DailyBonusStatus {
   currentStreak: number;
   nextRewardDay: number;
   nextRewardAmount: number;
+  discountPoints: number;
+  pointValueUzs: number;
+  vipTier: VipTier;
+  canClaimDailyBonus: boolean;
+  canUseDiscountPoints: boolean;
   cashbackBalance: number;
   schedule: Array<{ day: number; amount: number; label: string }>;
   history: BonusLedgerEntry[];
@@ -224,6 +232,7 @@ export interface User {
   vipTier?: VipTier;
   totalSpent?: number;
   cashbackBalance?: number;
+  discountPoints?: number;
   isSubscribedVip?: boolean;
   vipExpiresAt?: string | null;
 }

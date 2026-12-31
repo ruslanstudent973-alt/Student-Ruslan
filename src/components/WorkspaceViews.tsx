@@ -591,10 +591,11 @@ export const ProfileView: React.FC<{
           {/* Sleek Dark Glassmorphic VIP Status Card */}
           <VipStatusCard user={user} onOpenSubscribeModal={onOpenVipModal} />
 
-          {/* Server-authoritative Daily Check-In Bonus Streak */}
+          {/* Server-authoritative Daily Check-In Skidka Ball Streak (DIAMOND VIP only) */}
           <DailyBonusCard
             currentUser={user}
-            onBalanceUpdated={(newBal) => setUser({ ...user, cashbackBalance: newBal })}
+            onPointsUpdated={(newPts) => setUser({ ...user, discountPoints: newPts })}
+            onOpenVipModal={onOpenVipModal}
             notify={notify}
           />
 

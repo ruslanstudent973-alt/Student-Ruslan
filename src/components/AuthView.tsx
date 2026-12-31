@@ -5,6 +5,7 @@ import {
   motion,
   AnimatePresence,
   useScroll,
+  useSpring,
   useTransform,
   useInView,
   useReducedMotion
@@ -35,6 +36,12 @@ import {
 } from 'lucide-react';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { LandingThreeStage as RawLandingThreeStage } from './LandingThreeStage';
+import {
+  APPLE_EASE,
+  IntroSplashOverlay,
+  TiltGlassCard,
+  CapabilityRevealCard
+} from './AuthMotionPrimitives';
 import { soundEngine } from '../utils/soundEngine';
 import { User, AdminDevice } from '../types';
 
@@ -147,36 +154,85 @@ const ScrollStepCard: React.FC<{
     }
   }, [inView, onActivate, stepIndex]);
 
-  const parallaxY = useTransform(scrollYProgress, [0, 0.5, 1], [48, 0, -44]);
-  const scale = useTransform(scrollYProgress, [0, 0.45, 1], [0.955, 1.02, 0.965]);
-  const opacity = useTransform(scrollYProgress, [0, 0.25, 0.75, 1], [0.72, 1, 1, 0.8]);
+  const parallaxY = useTransform(scrollYProgress, [0, 0.5, 1], [54, 0, -42]);
+  const slideX = useTransform(
+    scrollYProgress,
+    [0, 0.35, 0.7, 1],
+    [step.align === 'right' ? 32 : -32, 0, 0, step.align === 'right' ? 14 : -14]
+  );
+  const scale = useTransform(scrollYProgress, [0, 0.42, 1], [0.94, 1.015, 0.965]);
+  const opacity = useTransform(scrollYProgress, [0, 0.24, 0.78, 1], [0.45, 1, 1, 0.72]);
 
   return (
     <div
       ref={cardRef}
-      className={`flex w-full ${
+      className={`relative flex w-full ${
         step.align === 'right' ? 'justify-end' : 'justify-start'
       }`}
     >
-      <motion.article
-        style={reducedMotion ? undefined : { y: parallaxY, scale, opacity }}
-        className={`w-full max-w-[540px] rounded-[1.85rem] border backdrop-blur-xl p-6 sm:p-8 transition-all duration-300 ${
+      {/* Subtle center timeline node dot on desktop */}
+      <motion.span
+        aria-hidden="true"
+        animate={
+          reducedMotion
+            ? undefined
+            : {
+                scale: isActive ? 1.25 : 0.85,
+                opacity: isActive ? 1 : 0.45
+              }
+        }
+        transition={{ duration: 0.28, ease: APPLE_EASE }}
+        className={`hidden md:block absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full border-2 border-white transition-colors duration-300 ${
           isActive
-            ? 'border-sky-300/95 bg-white/82 shadow-[0_32px_78px_-22px_rgba(15,41,74,0.20),inset_0_1px_1px_rgba(255,255,255,1)]'
+            ? 'bg-[#0284C7] shadow-[0_0_0_6px_rgba(2,132,199,0.16)]'
+            : 'bg-slate-300'
+        }`}
+      />
+
+      <motion.article
+        style={reducedMotion ? undefined : { y: parallaxY, x: slideX, scale, opacity }}
+        whileHover={
+          reducedMotion
+            ? undefined
+            : {
+                y: -3,
+                transition: { duration: 0.2, ease: APPLE_EASE }
+              }
+        }
+        className={`relative w-full md:w-[calc(50%-2.25rem)] max-w-[540px] rounded-[1.85rem] border backdrop-blur-xl p-6 sm:p-8 transition-all duration-300 overflow-hidden ${
+          isActive
+            ? 'border-sky-300/95 bg-white/86 shadow-[0_32px_78px_-22px_rgba(15,41,74,0.20),inset_0_1px_1px_rgba(255,255,255,1)]'
             : 'border-white/90 bg-white/68 shadow-[0_24px_60px_-24px_rgba(15,41,74,0.13),inset_0_1px_1px_rgba(255,255,255,0.95)]'
         }`}
       >
+        {/* Top specular highlight */}
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent to-transparent transition-opacity duration-300 ${
+            isActive ? 'via-sky-300 opacity-100' : 'via-white opacity-70'
+          }`}
+        />
+
         <div className="flex items-start justify-between gap-4 mb-5">
           <div className="flex items-center gap-3.5">
-            <div
-              className={`w-11 h-11 rounded-2xl text-white flex items-center justify-center shrink-0 transition-transform duration-300 ${
+            <motion.div
+              animate={
+                reducedMotion
+                  ? undefined
+                  : {
+                      scale: isActive ? 1.06 : 1,
+                      rotate: isActive ? -3 : 0
+                    }
+              }
+              transition={{ type: 'spring', stiffness: 320, damping: 22 }}
+              className={`w-11 h-11 rounded-2xl text-white flex items-center justify-center shrink-0 transition-all duration-300 ${
                 isActive
-                  ? 'bg-gradient-to-br from-[#0F294A] to-[#0284C7] shadow-[0_12px_28px_-8px_rgba(2,132,199,0.5)] scale-105'
+                  ? 'bg-gradient-to-br from-[#0F294A] to-[#0284C7] shadow-[0_12px_28px_-8px_rgba(2,132,199,0.52)]'
                   : 'bg-gradient-to-br from-[#0F294A] to-[#245694] shadow-[0_10px_24px_-8px_rgba(15,41,74,0.45)]'
               }`}
             >
               {step.icon}
-            </div>
+            </motion.div>
             <div>
               <p className="text-xs font-medium text-sky-700">
                 {step.subtitle}
@@ -194,7 +250,11 @@ const ScrollStepCard: React.FC<{
 
         <div className="mt-5 pt-4 border-t border-slate-200/70 flex items-center justify-between gap-3 text-xs font-medium text-slate-500">
           <span>{step.meta}</span>
-          <span className="font-mono tabular-nums text-[#0F294A] font-semibold">
+          <span
+            className={`font-mono tabular-nums font-semibold transition-colors duration-300 ${
+              isActive ? 'text-[#0284C7]' : 'text-[#0F294A]'
+            }`}
+          >
             {step.num} / 04
           </span>
         </div>
@@ -258,7 +318,28 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [recentClient, setRecentClient] = useState<RecentClientProfile | null>(null);
   const [hasPlayedEntrance, setHasPlayedEntrance] = useState(false);
 
+  const [showIntro, setShowIntro] = useState(true);
+  const [heroReady, setHeroReady] = useState(false);
+
   const [activeWorkflowStep, setActiveWorkflowStep] = useState<number>(0);
+
+  const { scrollYProgress: pageScrollProgress } = useScroll();
+  const headerScrollScale = useSpring(pageScrollProgress, {
+    stiffness: 180,
+    damping: 30,
+    restDelta: 0.001
+  });
+
+  const timelineRef = useRef<HTMLDivElement | null>(null);
+  const { scrollYProgress: timelineProgress } = useScroll({
+    target: timelineRef,
+    offset: ['start 75%', 'end 55%']
+  });
+  const timelineScaleY = useSpring(timelineProgress, {
+    stiffness: 120,
+    damping: 26,
+    restDelta: 0.001
+  });
 
   const heroSectionRef = useRef<HTMLElement | null>(null);
   const heroInView = useInView(heroSectionRef, { amount: 0.45 });
@@ -641,16 +722,33 @@ export const AuthView: React.FC<AuthViewProps> = ({
       };
 
   const glassInputContainerClass = (complete?: boolean) =>
-    `flex items-center rounded-2xl border backdrop-blur-md transition-all overflow-hidden ${
+    `flex items-center rounded-2xl border backdrop-blur-md transition-[transform,border-color,box-shadow,background-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] overflow-hidden focus-within:-translate-y-[1px] ${
       complete
-        ? 'bg-white/85 border-emerald-500/75 focus-within:ring-2 focus-within:ring-emerald-500/20'
-        : 'bg-white/80 border-slate-200/90 focus-within:border-[#0F294A] focus-within:ring-2 focus-within:ring-[#0F294A]/12'
+        ? 'bg-white/90 border-emerald-500/80 shadow-[0_8px_24px_-12px_rgba(16,185,129,0.28)] focus-within:ring-2 focus-within:ring-emerald-500/20'
+        : 'bg-white/82 border-slate-200/90 hover:border-slate-300/90 focus-within:bg-white/95 focus-within:border-[#0F294A] focus-within:shadow-[0_10px_26px_-14px_rgba(15,41,74,0.25)] focus-within:ring-2 focus-within:ring-[#0F294A]/12'
     }`;
 
   return (
     <div className="relative min-h-screen w-full overflow-x-clip bg-[#F4F8FF] text-slate-900 selection:bg-sky-200 selection:text-[#0F294A]">
       {/* =====================================================================
-          INTERACTIVE THREE.JS 3D STAGE (Framer Motion Scroll + Parallax)
+          1.5s YUYU BRAND INTRO SPLASH CURTAIN (Skippable via click / key)
+         ===================================================================== */}
+      <AnimatePresence>
+        {showIntro && (
+          <IntroSplashOverlay
+            visible={showIntro}
+            reducedMotion={prefersReducedMotion}
+            onRevealStart={() => setHeroReady(true)}
+            onComplete={() => {
+              setHeroReady(true);
+              setShowIntro(false);
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* =====================================================================
+          INTERACTIVE THREE.JS 3D STAGE + GPU AMBIENT WAVES FALLBACK
          ===================================================================== */}
       <LandingThreeStage
         reducedMotion={prefersReducedMotion}
@@ -660,18 +758,32 @@ export const AuthView: React.FC<AuthViewProps> = ({
       {/* =====================================================================
           TOP NAVIGATION BAR (Clean 3-Zone Apple/Stripe Frosted Header)
          ===================================================================== */}
-      <header className="sticky top-0 z-30 border-b border-white/80 bg-white/65 backdrop-blur-xl">
+      <motion.header
+        initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: -14 }}
+        animate={
+          heroReady
+            ? { opacity: 1, y: 0 }
+            : prefersReducedMotion
+              ? { opacity: 1 }
+              : { opacity: 0, y: -14 }
+        }
+        transition={{ duration: prefersReducedMotion ? 0.01 : 0.52, ease: APPLE_EASE }}
+        className="sticky top-0 z-30 border-b border-white/80 bg-white/68 backdrop-blur-xl"
+      >
         <div className="max-w-7xl mx-auto px-5 sm:px-8 lg:px-12 h-[72px] flex items-center justify-between gap-8">
           {/* Zone 1: Abstract 3D Pearl Emblem (No lettered logo) + Wordmark */}
-          <div
+          <motion.div
             onClick={handleBrandLogoClick}
+            whileHover={prefersReducedMotion ? undefined : { scale: 1.02 }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
+            transition={{ duration: 0.16, ease: APPLE_EASE }}
             className="flex items-center gap-3 select-none cursor-default whitespace-nowrap shrink-0"
           >
             <AbstractPearlEmblem />
             <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
               YuYu Shop
             </span>
-          </div>
+          </motion.div>
 
           {/* Zone 2: Clean Single-Line Navigation Links */}
           <nav
@@ -703,25 +815,38 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
           {/* Zone 3: Sound Control + Primary Action */}
           <div className="flex items-center gap-2.5 shrink-0">
-            <button
+            <motion.button
               type="button"
               data-sound-toggle="true"
               onClick={onToggleSound}
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
               aria-label={soundEnabled ? "Ovozni o'chirish" : "Ovozni yoqish"}
               className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-white/90 bg-white/75 backdrop-blur-xl text-slate-600 hover:text-[#0F294A] hover:bg-white transition-colors shadow-sm cursor-pointer shrink-0"
             >
               {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} className="text-slate-400" />}
-            </button>
-            <button
+            </motion.button>
+            <motion.button
               type="button"
               onClick={() => scrollToLogin('login')}
-              className="px-4 py-2 rounded-xl bg-[#0F294A] hover:bg-[#173B6A] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+              whileHover={prefersReducedMotion ? undefined : { y: -1 }}
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+              transition={{ duration: 0.16, ease: APPLE_EASE }}
+              className="auth-btn-shimmer px-4 py-2 rounded-xl bg-[#0F294A] hover:bg-[#173B6A] text-white text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
             >
               Kirish
-            </button>
+            </motion.button>
           </div>
         </div>
-      </header>
+
+        {/* Hairline Scroll Progress Bar */}
+        {!prefersReducedMotion && (
+          <motion.div
+            aria-hidden="true"
+            style={{ scaleX: headerScrollScale, transformOrigin: 'left center' }}
+            className="h-[2px] w-full bg-gradient-to-r from-[#0F294A] via-[#0284C7] to-[#38BDF8]"
+          />
+        )}
+      </motion.header>
 
       {/* =====================================================================
           SECTION 1: SPLIT HERO (Left: YuYu Shop Overview · Right: Login Card)
@@ -735,70 +860,99 @@ export const AuthView: React.FC<AuthViewProps> = ({
           {/* LEFT COLUMN: YuYu Shop Value Proposition & Frosted Capability Grid */}
           <div className="lg:col-span-7 space-y-8 order-2 lg:order-1">
             <div className="space-y-4 max-w-2xl">
-              <p className="text-xs sm:text-sm font-medium text-sky-700 tracking-tight">
+              <motion.p
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 14 }}
+                animate={
+                  heroReady
+                    ? { opacity: 1, y: 0 }
+                    : prefersReducedMotion
+                      ? { opacity: 1 }
+                      : { opacity: 0, y: 14 }
+                }
+                transition={{ duration: prefersReducedMotion ? 0.01 : 0.56, delay: 0.06, ease: APPLE_EASE }}
+                className="text-xs sm:text-sm font-medium text-sky-700 tracking-tight"
+              >
                 1688 · Taobao · Pinduoduo · O&apos;zbekiston bo&apos;ylab tezkor kargo
-              </p>
-              <h1 className="font-display text-[2.25rem] sm:text-5xl xl:text-[3.4rem] font-bold leading-[1.08] tracking-tight text-slate-900 [text-wrap:balance]">
+              </motion.p>
+              <motion.h1
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 22 }}
+                animate={
+                  heroReady
+                    ? { opacity: 1, y: 0 }
+                    : prefersReducedMotion
+                      ? { opacity: 1 }
+                      : { opacity: 0, y: 22 }
+                }
+                transition={{ duration: prefersReducedMotion ? 0.01 : 0.68, delay: 0.14, ease: APPLE_EASE }}
+                className="font-display text-[2.25rem] sm:text-5xl xl:text-[3.4rem] font-bold leading-[1.08] tracking-tight text-slate-900 [text-wrap:balance]"
+              >
                 Xitoy fabrikalaridan to&apos;g&apos;ridan-to&apos;g&apos;ri va hamyonbop xaridlar
-              </h1>
-              <p className="text-base sm:text-[17px] text-slate-600 leading-relaxed max-w-xl">
+              </motion.h1>
+              <motion.p
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 18 }}
+                animate={
+                  heroReady
+                    ? { opacity: 1, y: 0 }
+                    : prefersReducedMotion
+                      ? { opacity: 1 }
+                      : { opacity: 0, y: 18 }
+                }
+                transition={{ duration: prefersReducedMotion ? 0.01 : 0.62, delay: 0.22, ease: APPLE_EASE }}
+                className="text-base sm:text-[17px] text-slate-600 leading-relaxed max-w-xl"
+              >
                 yuyu.uz orqali Xitoyning eng yirik platformalaridan vositachisiz asl zavod narxlarida buyurtma bering, rasm orqali istalgan mahsulotni toping va O&apos;zbekiston bo&apos;ylab eshigingizgacha qabul qiling.
-              </p>
+              </motion.p>
             </div>
 
-            {/* 4 Key Capabilities in Clean Light Frosted Glass Cards */}
+            {/* 4 Key Capabilities in Staggered Frosted Glass Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
-              <div className="rounded-2xl border border-white/90 bg-white/68 backdrop-blur-xl p-5 shadow-[0_18px_44px_-24px_rgba(15,41,74,0.14)]">
-                <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-100 text-[#0F294A] flex items-center justify-center mb-3.5">
-                  <Globe size={18} />
-                </div>
-                <h2 className="font-display text-sm sm:text-[15px] font-bold text-slate-900">
-                  1688, Taobao va Pinduoduo
-                </h2>
-                <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed mt-1.5">
-                  Xitoyning yetakchi ulgurji va chakana bozorlaridan to&apos;g&apos;ridan-to&apos;g&apos;ri hamyonbop buyurtmalar.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-white/90 bg-white/68 backdrop-blur-xl p-5 shadow-[0_18px_44px_-24px_rgba(15,41,74,0.14)]">
-                <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-100 text-[#0F294A] flex items-center justify-center mb-3.5">
-                  <Camera size={18} />
-                </div>
-                <h2 className="font-display text-sm sm:text-[15px] font-bold text-slate-900">
-                  «Rasm tashla — topib beramiz»
-                </h2>
-                <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed mt-1.5">
-                  Mahsulot suratini yuklang, aqlli qidiruv orqali eng arzon ishlab chiqaruvchi narxini topib beramiz.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-white/90 bg-white/68 backdrop-blur-xl p-5 shadow-[0_18px_44px_-24px_rgba(15,41,74,0.14)]">
-                <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-100 text-[#0F294A] flex items-center justify-center mb-3.5">
-                  <Gavel size={18} />
-                </div>
-                <h2 className="font-display text-sm sm:text-[15px] font-bold text-slate-900">
-                  Haftalik jonli auksionlar
-                </h2>
-                <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed mt-1.5">
-                  Har hafta saralangan gadjet va brend mahsulotlarda jonli stavkalar bilan yutib olish imkoniyati.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-white/90 bg-white/68 backdrop-blur-xl p-5 shadow-[0_18px_44px_-24px_rgba(15,41,74,0.14)]">
-                <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-100 text-[#0F294A] flex items-center justify-center mb-3.5">
-                  <Crown size={18} />
-                </div>
-                <h2 className="font-display text-sm sm:text-[15px] font-bold text-slate-900">
-                  VIP darajalar va tezkor yetkazish
-                </h2>
-                <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed mt-1.5">
-                  10% gacha VIP keshbek, 100% yuk sug&apos;urtasi va 7–15 kunda O&apos;zbekiston bo&apos;ylab yetkazib berish.
-                </p>
-              </div>
+              <CapabilityRevealCard
+                index={0}
+                heroReady={heroReady}
+                reducedMotion={prefersReducedMotion}
+                icon={<Globe size={18} />}
+                title="1688, Taobao va Pinduoduo"
+                description="Xitoyning yetakchi ulgurji va chakana bozorlaridan to'g'ridan-to'g'ri hamyonbop buyurtmalar."
+              />
+              <CapabilityRevealCard
+                index={1}
+                heroReady={heroReady}
+                reducedMotion={prefersReducedMotion}
+                icon={<Camera size={18} />}
+                title="«Rasm tashla — topib beramiz»"
+                description="Mahsulot suratini yuklang, aqlli qidiruv orqali eng arzon ishlab chiqaruvchi narxini topib beramiz."
+              />
+              <CapabilityRevealCard
+                index={2}
+                heroReady={heroReady}
+                reducedMotion={prefersReducedMotion}
+                icon={<Gavel size={18} />}
+                title="Haftalik jonli auksionlar"
+                description="Har hafta saralangan gadjet va brend mahsulotlarda jonli stavkalar bilan yutib olish imkoniyati."
+              />
+              <CapabilityRevealCard
+                index={3}
+                heroReady={heroReady}
+                reducedMotion={prefersReducedMotion}
+                icon={<Crown size={18} />}
+                title="VIP darajalar va tezkor yetkazish"
+                description="10% gacha VIP keshbek, 100% yuk sug'urtasi va 7–15 kunda O'zbekiston bo'ylab yetkazib berish."
+              />
             </div>
 
             {/* Quiet Trust Line + Scroll Exploration Cue */}
-            <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-200/80 max-w-2xl">
+            <motion.div
+              initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
+              animate={
+                heroReady
+                  ? { opacity: 1, y: 0 }
+                  : prefersReducedMotion
+                    ? { opacity: 1 }
+                    : { opacity: 0, y: 12 }
+              }
+              transition={{ duration: prefersReducedMotion ? 0.01 : 0.56, delay: 0.62, ease: APPLE_EASE }}
+              className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-200/80 max-w-2xl"
+            >
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-medium text-slate-500">
                 <span>7–15 kun yetkazib berish</span>
                 <span aria-hidden="true">·</span>
@@ -806,29 +960,50 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 <span aria-hidden="true">·</span>
                 <span>14 viloyat qamrovi</span>
               </div>
-              <button
+              <motion.button
                 type="button"
                 onClick={() => scrollToSection('how-it-works')}
+                whileHover={prefersReducedMotion ? undefined : { y: 2 }}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                transition={{ duration: 0.16, ease: APPLE_EASE }}
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F294A] hover:text-sky-700 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <span>Ishlash bosqichlari</span>
                 <ArrowDown size={14} />
-              </button>
-            </div>
+              </motion.button>
+            </motion.div>
           </div>
 
-          {/* RIGHT COLUMN: Existing Login / Register / Admin Frosted Glass Card (100% Intact Logic) */}
-          <div
+          {/* RIGHT COLUMN: Interactive 3D Tilt & Specular Sheen Login / Register / Admin Card */}
+          <motion.div
             ref={loginSectionRef}
             id="auth-login-card"
-            className="lg:col-span-5 w-full max-w-[460px] mx-auto lg:ml-auto lg:mr-0 space-y-4 order-1 lg:order-2"
+            initial={
+              prefersReducedMotion
+                ? { opacity: 1 }
+                : { opacity: 0, y: 28, scale: 0.965 }
+            }
+            animate={
+              heroReady
+                ? { opacity: 1, y: 0, scale: 1 }
+                : prefersReducedMotion
+                  ? { opacity: 1 }
+                  : { opacity: 0, y: 28, scale: 0.965 }
+            }
+            transition={{
+              duration: prefersReducedMotion ? 0.01 : 0.72,
+              delay: prefersReducedMotion ? 0 : 0.18,
+              ease: APPLE_EASE
+            }}
+            className="lg:col-span-5 w-full max-w-[460px] mx-auto lg:ml-auto lg:mr-0 order-1 lg:order-2"
           >
-            {/* Segmented Mode Control (Kirish / Ro'yxatdan o'tish + hidden Admin when device authorized) */}
-            <div
-              className={`relative grid gap-1 p-1.5 rounded-2xl border border-white/90 bg-white/70 backdrop-blur-xl shadow-[0_14px_34px_-18px_rgba(15,41,74,0.16)] ${
-                authorizedDevice ? 'grid-cols-3' : 'grid-cols-2'
-              }`}
-            >
+            <TiltGlassCard reducedMotion={prefersReducedMotion} className="space-y-4">
+              {/* Segmented Mode Control (Kirish / Ro'yxatdan o'tish + hidden Admin when device authorized) */}
+              <div
+                className={`relative grid gap-1 p-1.5 rounded-2xl border border-white/90 bg-white/74 backdrop-blur-xl shadow-[0_14px_34px_-18px_rgba(15,41,74,0.16)] ${
+                  authorizedDevice ? 'grid-cols-3' : 'grid-cols-2'
+                }`}
+              >
               <button
                 type="button"
                 onClick={() => switchTab('login')}
@@ -972,20 +1147,33 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     </div>
 
                     {errorMsg && (
-                      <p className="text-xs font-medium text-red-600 bg-red-50/90 border border-red-200 rounded-xl px-3.5 py-2.5">
+                      <motion.p
+                        key={errorMsg}
+                        initial={prefersReducedMotion ? undefined : { opacity: 0, x: -6 }}
+                        animate={
+                          prefersReducedMotion
+                            ? { opacity: 1 }
+                            : { opacity: 1, x: [0, -6, 6, -4, 4, 0] }
+                        }
+                        transition={{ duration: 0.36 }}
+                        className="text-xs font-medium text-red-600 bg-red-50/90 border border-red-200 rounded-xl px-3.5 py-2.5"
+                      >
                         {errorMsg}
-                      </p>
+                      </motion.p>
                     )}
 
-                    <button
+                    <motion.button
                       type="submit"
                       data-sound="welcome"
                       disabled={loading}
-                      className="w-full py-3.5 px-6 bg-[#0F294A] hover:bg-[#173B6A] text-white font-semibold rounded-2xl flex items-center justify-center gap-2 transition-colors disabled:opacity-60 text-sm cursor-pointer shadow-lg shadow-[#0F294A]/20"
+                      whileHover={prefersReducedMotion ? undefined : { y: -1 }}
+                      whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
+                      transition={{ duration: 0.16, ease: APPLE_EASE }}
+                      className="auth-btn-shimmer w-full py-3.5 px-6 bg-[#0F294A] hover:bg-[#173B6A] text-white font-semibold rounded-2xl flex items-center justify-center gap-2 transition-colors disabled:opacity-60 text-sm cursor-pointer shadow-lg shadow-[#0F294A]/20"
                     >
                       {loading ? <Loader2 className="animate-spin" size={18} /> : <ShieldCheck size={18} />}
                       <span>Admin sifatida kirish</span>
-                    </button>
+                    </motion.button>
                   </form>
                 </motion.div>
               ) : (
@@ -1140,15 +1328,30 @@ export const AuthView: React.FC<AuthViewProps> = ({
                                 onChange={(e) => handlePhoneInputChange(e.target.value)}
                               />
                               {isPhoneComplete && (
-                                <span className="pr-3.5 text-emerald-600">
+                                <motion.span
+                                  initial={prefersReducedMotion ? undefined : { scale: 0.5, opacity: 0 }}
+                                  animate={{ scale: 1, opacity: 1 }}
+                                  transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+                                  className="pr-3.5 text-emerald-600"
+                                >
                                   <CheckCircle2 size={17} />
-                                </span>
+                                </motion.span>
                               )}
                             </div>
                           </div>
 
                           {errorMsg && !isRegisterFace && (
-                            <div className="text-xs font-medium text-red-600 bg-red-50/90 border border-red-200 rounded-xl px-3.5 py-3 space-y-2">
+                            <motion.div
+                              key={errorMsg}
+                              initial={prefersReducedMotion ? undefined : { opacity: 0, x: -6 }}
+                              animate={
+                                prefersReducedMotion
+                                  ? { opacity: 1 }
+                                  : { opacity: 1, x: [0, -6, 6, -4, 4, 0] }
+                              }
+                              transition={{ duration: 0.36 }}
+                              className="text-xs font-medium text-red-600 bg-red-50/90 border border-red-200 rounded-xl px-3.5 py-3 space-y-2"
+                            >
                               <p>{errorMsg}</p>
                               {errorAction === 'switch_register' && (
                                 <button
@@ -1160,14 +1363,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
                                   <ArrowRight size={13} />
                                 </button>
                               )}
-                            </div>
+                            </motion.div>
                           )}
 
-                          <button
+                          <motion.button
                             type="submit"
                             data-sound="welcome"
                             disabled={loading || isRegisterFace}
-                            className="w-full py-3.5 px-6 bg-[#0F294A] hover:bg-[#173B6A] text-white font-semibold rounded-2xl flex items-center justify-center gap-2 transition-colors disabled:opacity-60 text-sm cursor-pointer shadow-lg shadow-[#0F294A]/20"
+                            whileHover={prefersReducedMotion ? undefined : { y: -1 }}
+                            whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
+                            transition={{ duration: 0.16, ease: APPLE_EASE }}
+                            className="auth-btn-shimmer w-full py-3.5 px-6 bg-[#0F294A] hover:bg-[#173B6A] text-white font-semibold rounded-2xl flex items-center justify-center gap-2 transition-colors disabled:opacity-60 text-sm cursor-pointer shadow-lg shadow-[#0F294A]/20"
                           >
                             {loading ? (
                               <Loader2 className="animate-spin" size={18} />
@@ -1175,7 +1381,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                               <ArrowRight size={18} />
                             )}
                             <span>Kabinetga kirish</span>
-                          </button>
+                          </motion.button>
 
                           <div className="relative flex items-center gap-3 py-0.5">
                             <div className="h-px flex-1 bg-slate-200/90" />
@@ -1312,9 +1518,14 @@ export const AuthView: React.FC<AuthViewProps> = ({
                                 onChange={(e) => handlePhoneInputChange(e.target.value)}
                               />
                               {isPhoneComplete && (
-                                <span className="pr-3.5 text-emerald-600">
+                                <motion.span
+                                  initial={prefersReducedMotion ? undefined : { scale: 0.5, opacity: 0 }}
+                                  animate={{ scale: 1, opacity: 1 }}
+                                  transition={{ type: 'spring', stiffness: 420, damping: 22 }}
+                                  className="pr-3.5 text-emerald-600"
+                                >
                                   <CheckCircle2 size={17} />
-                                </span>
+                                </motion.span>
                               )}
                             </div>
                           </div>
@@ -1344,7 +1555,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
                           </div>
 
                           {errorMsg && isRegisterFace && (
-                            <div className="text-xs font-medium text-red-600 bg-red-50/90 border border-red-200 rounded-xl px-3.5 py-3 space-y-2">
+                            <motion.div
+                              key={errorMsg}
+                              initial={prefersReducedMotion ? undefined : { opacity: 0, x: -6 }}
+                              animate={
+                                prefersReducedMotion
+                                  ? { opacity: 1 }
+                                  : { opacity: 1, x: [0, -6, 6, -4, 4, 0] }
+                              }
+                              transition={{ duration: 0.36 }}
+                              className="text-xs font-medium text-red-600 bg-red-50/90 border border-red-200 rounded-xl px-3.5 py-3 space-y-2"
+                            >
                               <p>{errorMsg}</p>
                               {errorAction === 'switch_login' && (
                                 <button
@@ -1356,14 +1577,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
                                   <ArrowRight size={13} />
                                 </button>
                               )}
-                            </div>
+                            </motion.div>
                           )}
 
-                          <button
+                          <motion.button
                             type="submit"
                             data-sound="welcome"
                             disabled={loading || !isRegisterFace}
-                            className="w-full py-3.5 px-6 bg-[#0F294A] hover:bg-[#173B6A] text-white font-semibold rounded-2xl flex items-center justify-center gap-2 transition-colors disabled:opacity-60 text-sm cursor-pointer shadow-lg shadow-[#0F294A]/20"
+                            whileHover={prefersReducedMotion ? undefined : { y: -1 }}
+                            whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
+                            transition={{ duration: 0.16, ease: APPLE_EASE }}
+                            className="auth-btn-shimmer w-full py-3.5 px-6 bg-[#0F294A] hover:bg-[#173B6A] text-white font-semibold rounded-2xl flex items-center justify-center gap-2 transition-colors disabled:opacity-60 text-sm cursor-pointer shadow-lg shadow-[#0F294A]/20"
                           >
                             {loading ? (
                               <Loader2 className="animate-spin" size={18} />
@@ -1371,7 +1595,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                               <ArrowRight size={18} />
                             )}
                             <span>Hisob yaratish va kirish</span>
-                          </button>
+                          </motion.button>
 
                           <div className="relative flex items-center gap-3 py-0.5">
                             <div className="h-px flex-1 bg-slate-200/90" />
@@ -1416,20 +1640,28 @@ export const AuthView: React.FC<AuthViewProps> = ({
               )}
             </AnimatePresence>
 
-            <p className="text-xs text-slate-500 text-center">
+            </TiltGlassCard>
+
+            <p className="text-xs text-slate-500 text-center mt-4">
               yuyu.uz · Barcha buyurtmalar va savat ma&apos;lumotlari xavfsiz saqlanadi
             </p>
-          </div>
+          </motion.div>
         </section>
 
         {/* =====================================================================
-            SECTION 2: SCROLL-DRIVEN 4-STEP PARALLAX STORY OVER MORPHING 3D SCENE
+            SECTION 2: SCROLL-DRIVEN 4-STEP PARALLAX STORY WITH PROGRESS RAIL
            ===================================================================== */}
         <section
           id="how-it-works"
           className="max-w-6xl mx-auto px-5 sm:px-8 lg:px-12 py-16 sm:py-24 space-y-16 sm:space-y-24"
         >
-          <div className="max-w-2xl mx-auto text-center space-y-3 rounded-[1.75rem] border border-white/85 bg-white/62 backdrop-blur-xl px-6 py-7 shadow-[0_18px_46px_-26px_rgba(15,41,74,0.12)]">
+          <motion.div
+            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 26, scale: 0.97 }}
+            whileInView={{ opacity: 1, y: 0, scale: 1 }}
+            viewport={{ once: true, amount: 0.45 }}
+            transition={{ duration: prefersReducedMotion ? 0.01 : 0.64, ease: APPLE_EASE }}
+            className="max-w-2xl mx-auto text-center space-y-3 rounded-[1.75rem] border border-white/85 bg-white/68 backdrop-blur-xl px-6 py-7 shadow-[0_18px_46px_-26px_rgba(15,41,74,0.12)]"
+          >
             <p className="text-xs font-semibold text-sky-700">
               Bosqichma-bosqich jarayon
             </p>
@@ -1439,9 +1671,22 @@ export const AuthView: React.FC<AuthViewProps> = ({
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
               Sahifani pastga aylantirganingiz sari Xitoydan to&apos;g&apos;ridan-to&apos;g&apos;ri xarid qilish qanchalik qulay va shaffof ekanini ko&apos;ring.
             </p>
-          </div>
+          </motion.div>
 
-          <div className="space-y-16 sm:space-y-24">
+          <div ref={timelineRef} className="relative space-y-16 sm:space-y-24">
+            {/* Centered vertical connecting timeline track on desktop */}
+            <div
+              aria-hidden="true"
+              className="hidden md:block absolute left-1/2 top-8 bottom-8 -translate-x-1/2 w-[2px] rounded-full bg-slate-200/75 overflow-hidden"
+            >
+              {!prefersReducedMotion && (
+                <motion.div
+                  style={{ scaleY: timelineScaleY, transformOrigin: 'top center' }}
+                  className="w-full h-full bg-gradient-to-b from-[#0F294A] via-[#0284C7] to-[#38BDF8]"
+                />
+              )}
+            </div>
+
             {WORKFLOW_STEPS.map((step, idx) => (
               <ScrollStepCard
                 key={step.num}
@@ -1462,7 +1707,17 @@ export const AuthView: React.FC<AuthViewProps> = ({
           id="back-to-login"
           className="max-w-4xl mx-auto px-5 sm:px-8 lg:px-12 pt-8 pb-20 sm:pb-28"
         >
-          <div className="rounded-[2rem] border border-white/95 bg-white/74 backdrop-blur-xl p-8 sm:p-12 text-center shadow-[0_30px_80px_-28px_rgba(15,41,74,0.16),inset_0_1px_1px_rgba(255,255,255,0.95)] space-y-6">
+          <motion.div
+            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 30, scale: 0.97 }}
+            whileInView={{ opacity: 1, y: 0, scale: 1 }}
+            viewport={{ once: true, amount: 0.35 }}
+            transition={{ duration: prefersReducedMotion ? 0.01 : 0.68, ease: APPLE_EASE }}
+            className="relative rounded-[2rem] border border-white/95 bg-white/76 backdrop-blur-xl p-8 sm:p-12 text-center shadow-[0_30px_80px_-28px_rgba(15,41,74,0.16),inset_0_1px_1px_rgba(255,255,255,0.95)] space-y-6 overflow-hidden"
+          >
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-sky-200 to-transparent"
+            />
             <div className="space-y-3 max-w-xl mx-auto">
               <p className="text-xs font-semibold text-sky-700">
                 YuYu Shop · Xitoydan aqlli xarid platformasi
@@ -1476,25 +1731,31 @@ export const AuthView: React.FC<AuthViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-              <button
+              <motion.button
                 type="button"
                 onClick={() => scrollToLogin('login')}
-                className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-[#0F294A] hover:bg-[#173B6A] text-white text-sm font-semibold transition-colors cursor-pointer shadow-lg shadow-[#0F294A]/20 whitespace-nowrap"
+                whileHover={prefersReducedMotion ? undefined : { y: -2 }}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+                transition={{ duration: 0.16, ease: APPLE_EASE }}
+                className="auth-btn-shimmer inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-[#0F294A] hover:bg-[#173B6A] text-white text-sm font-semibold transition-colors cursor-pointer shadow-lg shadow-[#0F294A]/20 whitespace-nowrap"
               >
                 <ArrowUp size={16} />
                 <span>Kirish oynasiga qaytish</span>
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
                 onClick={() => scrollToLogin('register')}
+                whileHover={prefersReducedMotion ? undefined : { y: -2 }}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+                transition={{ duration: 0.16, ease: APPLE_EASE }}
                 className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl border border-slate-200/90 bg-white/85 hover:bg-white text-[#0F294A] text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
               >
                 <span>Yangi hisob yaratish</span>
                 <ArrowRight size={16} />
-              </button>
+              </motion.button>
             </div>
-          </div>
+          </motion.div>
         </section>
 
         {/* Quiet Minimalist Footer */}

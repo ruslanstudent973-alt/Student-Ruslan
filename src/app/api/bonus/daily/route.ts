@@ -4,9 +4,11 @@ import BonusLedgerModel from "@/models/BonusLedger";
 import { enforceApiSecurity } from "@/lib/securityEngine";
 import {
   DAILY_BONUS_SCHEDULE,
+  SKIDKA_POINT_VALUE_UZS,
   getPreviousDayKey,
   getTashkentDayKey,
 } from "@/lib/csvExport";
+import { getEffectiveVipStatus } from "@/utils/vip";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,6 +16,25 @@ export const dynamic = "force-dynamic";
 async function computeStreakState(userId: string) {
   const dayKey = getTashkentDayKey();
   const prevDayKey = getPreviousDayKey(dayKey);
+
+  const db = await getDb();
+  const user = await db.collection("users").findOne(
+    { $or: [{ telegramId: userId }, { phoneNumber: userId }] },
+    {
+      projection: {
+        cashbackBalance: 1,
+        discountPoints: 1,
+        vipTier: 1,
+        totalSpent: 1,
+        isSubscribedVip: 1,
+        vipExpiresAt: 1,
+      },
+    }
+  );
+
+  const vipStatus = getEffectiveVipStatus(user as any);
+  const canClaimDailyBonus = vipStatus.tier === "DIAMOND";
+  const canUseDiscountPoints = vipStatus.tier !== "NONE";
 
   const recentCheckins = await BonusLedgerModel.find(
     { userId, type: "daily_checkin" },
@@ -51,18 +72,17 @@ async function computeStreakState(userId: string) {
     .limit(15)
     .lean();
 
-  const db = await getDb();
-  const user = await db.collection("users").findOne(
-    { $or: [{ telegramId: userId }, { phoneNumber: userId }] },
-    { projection: { cashbackBalance: 1 } }
-  );
-
   return {
     dayKey,
     claimedToday,
     currentStreak,
     nextRewardDay,
     nextRewardAmount: nextScheduleItem.amount,
+    discountPoints: Math.max(0, Math.round(Number(user?.discountPoints) || 0)),
+    pointValueUzs: SKIDKA_POINT_VALUE_UZS,
+    vipTier: vipStatus.tier,
+    canClaimDailyBonus,
+    canUseDiscountPoints,
     cashbackBalance: Math.max(0, Number(user?.cashbackBalance) || 0),
     schedule: [...DAILY_BONUS_SCHEDULE],
     history,
@@ -85,6 +105,11 @@ export async function GET(request: NextRequest) {
           currentStreak: 0,
           nextRewardDay: 1,
           nextRewardAmount: DAILY_BONUS_SCHEDULE[0].amount,
+          discountPoints: 0,
+          pointValueUzs: SKIDKA_POINT_VALUE_UZS,
+          vipTier: "NONE",
+          canClaimDailyBonus: false,
+          canUseDiscountPoints: false,
           cashbackBalance: 0,
           schedule: [...DAILY_BONUS_SCHEDULE],
           history: [],
@@ -122,11 +147,24 @@ export async function POST(request: NextRequest) {
     }
 
     const current = await computeStreakState(userId);
+
+    // Strictly restrict daily check-in bonus claiming to DIAMOND VIP members only
+    if (current.vipTier !== "DIAMOND") {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Kunlik skidka bonusi faqat DIAMOND VIP mijozlar uchun beriladi.",
+          status: current,
+        },
+        { status: 403 }
+      );
+    }
+
     if (current.claimedToday) {
       return NextResponse.json({
         success: false,
         alreadyClaimed: true,
-        error: "Bugungi bonus allaqachon olingan. Ertaga qaytib keling!",
+        error: "Bugungi skidka bonusi allaqachon olingan. Ertaga qaytib keling!",
         status: current,
       });
     }
@@ -138,8 +176,9 @@ export async function POST(request: NextRequest) {
       dayKey: current.dayKey,
       streakDay: current.nextRewardDay,
       amount: current.nextRewardAmount,
+      currency: "SKIDKA_BALL" as const,
       type: "daily_checkin" as const,
-      note: `${current.nextRewardDay}-kunlik kirish bonusi`,
+      note: `${current.nextRewardDay}-kunlik DIAMOND skidka bonusi (+${current.nextRewardAmount} ball)`,
       createdAtMs: now,
     };
 
@@ -151,22 +190,24 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({
           success: false,
           alreadyClaimed: true,
-          error: "Bugungi bonus allaqachon olingan.",
+          error: "Bugungi skidka bonusi allaqachon olingan.",
           status: refreshed,
         });
       }
       throw e;
     }
 
+    // Credit non-cash special discount currency (`discountPoints`), NEVER cash (`cashbackBalance`)
     await db.collection("users").updateOne(
       { _id: user._id },
-      { $inc: { cashbackBalance: entry.amount } }
+      { $inc: { discountPoints: entry.amount } }
     );
 
     const updatedStatus = await computeStreakState(userId);
     return NextResponse.json({
       success: true,
       claimedAmount: entry.amount,
+      currency: "SKIDKA_BALL",
       streakDay: entry.streakDay,
       status: updatedStatus,
     });
