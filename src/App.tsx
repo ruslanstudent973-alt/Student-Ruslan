@@ -278,6 +278,7 @@ const App: React.FC<{
   const [notifications, setNotifications] = useState<{ id: string; message: string; type: string }[]>([]);
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
   const [productToEdit, setProductToEdit] = useState<Product | null>(null);
+  const [productToDuplicate, setProductToDuplicate] = useState<Product | null>(null);
   const [aiMessages, setAiMessages] = useState<AiChatEntry[]>(INITIAL_AI_MESSAGES);
 
   const [wishlist, setWishlist] = useState<string[]>([]);
@@ -1875,7 +1876,13 @@ const App: React.FC<{
           <ProtectedManageProductsView
             products={allProducts}
             onEdit={(p) => {
+              setProductToDuplicate(null);
               setProductToEdit(p);
+              navigate('admin_add_product');
+            }}
+            onDuplicate={(p) => {
+              setProductToEdit(null);
+              setProductToDuplicate(p);
               navigate('admin_add_product');
             }}
             onDelete={async (id) => {
@@ -1903,7 +1910,9 @@ const App: React.FC<{
 
         {currentView === 'admin_add_product' && (
           <ProtectedAdminAddProductView
+            key={productToEdit?.id || (productToDuplicate ? `dup-${productToDuplicate.id}` : 'new-product')}
             productToEdit={productToEdit}
+            duplicateProduct={productToDuplicate}
             onAdd={(p) => {
               setAllProducts((prev) => {
                 const idx = prev.findIndex((x) => x.id === p.id);
@@ -1916,11 +1925,26 @@ const App: React.FC<{
               });
               notify(productToEdit ? 'Mahsulot yangilandi' : "Mahsulot qo'shildi", 'success');
               setProductToEdit(null);
+              setProductToDuplicate(null);
               fetchData();
               navigate('manage_products');
             }}
+            onSavedAndNext={(p) => {
+              setAllProducts((prev) => [p, ...prev.filter((x) => x.id !== p.id)]);
+              notify("Saqlandi! Keyingi mahsulotni kiriting", 'success');
+              setProductToDuplicate(null);
+              fetchData();
+            }}
+            onBatchSaved={(items) => {
+              setAllProducts((prev) => {
+                const existingIds = new Set(items.map((x) => x.id));
+                return [...items, ...prev.filter((x) => !existingIds.has(x.id))];
+              });
+              fetchData();
+            }}
             onBack={() => {
               setProductToEdit(null);
+              setProductToDuplicate(null);
               navigate('profile');
             }}
             onUnauthorizedBack={() => navigate('profile')}

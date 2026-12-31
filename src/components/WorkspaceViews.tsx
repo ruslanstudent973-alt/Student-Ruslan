@@ -1,11 +1,11 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ChevronLeft, ChevronRight, LogOut, Camera, Edit3, Save, Heart, Ticket, Package, Users,
   MessageCircle, PlusCircle, Grid, ClipboardList, Image as ImageIcon, Handshake,
   BarChart3, Copy, Check, Search, Trash2, Plus, UploadCloud, X, Send, Loader2,
   MapPin, Video, Play, Zap, Lock, UserPlus, Calendar, Sun, Moon, Star, ShieldCheck, ShieldAlert,
   Clock, CheckCircle2, Volume2, VolumeX, Crown, Gavel, Wallet, TrendingUp, XCircle, Truck, Scale, AlertCircle,
-  Sparkles, Tag, RefreshCw, Cpu, ZoomIn, Layers, Ruler, MessageSquare
+  Sparkles, Tag, RefreshCw, Cpu, ZoomIn, Layers, Ruler, MessageSquare, FileSpreadsheet, ClipboardPaste, BookmarkPlus
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell
@@ -36,6 +36,19 @@ import {
 import { StaggerGrid, StaggerItem, GlassReveal } from './GlassMotionPrimitives';
 import { uploadMediaSmart, readFileAsDataUrl, prepareCompactImageForAi } from '../utils/r2MediaUpload';
 import { generateLocalProductCopy } from '../lib/localCopyGenerator';
+import {
+  AdminBatchProductTable,
+  AdminCsvImportPanel
+} from './AdminQuickProductModes';
+import {
+  BUILT_IN_PRODUCT_TEMPLATES,
+  QUICK_PRICE_PRESETS,
+  ProductTemplatePreset,
+  readLastProductDefaults,
+  writeLastProductDefaults,
+  readCustomProductTemplates,
+  writeCustomProductTemplates
+} from '../lib/adminProductSpeed';
 
 const PageHeader: React.FC<{
   title: string;
@@ -1679,24 +1692,58 @@ export const AdminOrdersView: React.FC<{
 
 export const AdminAddProductView: React.FC<{
   onAdd: (p: Product) => void;
+  onSavedAndNext?: (p: Product) => void;
+  onBatchSaved?: (products: Product[]) => void;
   onBack: () => void;
   playSound: () => void;
   notify: (msg: string, type?: 'success' | 'error' | 'info') => void;
   productToEdit?: Product | null;
+  duplicateProduct?: Product | null;
   safeFetchJSON: (url: string, options?: RequestInit) => Promise<any>;
-}> = ({ onAdd, onBack, playSound, notify, productToEdit, safeFetchJSON }) => {
+}> = ({
+  onAdd,
+  onSavedAndNext,
+  onBatchSaved,
+  onBack,
+  playSound,
+  notify,
+  productToEdit,
+  duplicateProduct,
+  safeFetchJSON
+}) => {
+  const seedProduct = productToEdit || duplicateProduct || null;
+  const isEditingExisting = Boolean(productToEdit);
+  const lastDefaults = useMemo(
+    () => (seedProduct ? null : readLastProductDefaults()),
+    [seedProduct]
+  );
+
+  const [addMode, setAddMode] = useState<'single' | 'batch' | 'csv'>('single');
+  const [isDraggingImages, setIsDraggingImages] = useState(false);
+  const [customTemplates, setCustomTemplates] = useState<ProductTemplatePreset[]>(() =>
+    readCustomProductTemplates()
+  );
+  const [showNewTemplateBox, setShowNewTemplateBox] = useState(false);
+  const [newTemplateLabel, setNewTemplateLabel] = useState('');
+  const [savedQuickCount, setSavedQuickCount] = useState(0);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+
   const [form, setForm] = useState({
-    name: productToEdit?.name || '',
-    price: productToEdit?.pinduoduoPrice.toString() || '',
-    oldPrice: productToEdit?.oldPrice?.toString() || '',
-    vipPrice: productToEdit?.vipPrice?.toString() || '',
-    isVipOnly: productToEdit?.isVipOnly || false,
-    category: productToEdit?.category || '',
-    desc: productToEdit?.description || '',
-    sizes: productToEdit?.sizes.join(', ') || 'S, M, L, XL',
-    isOriginal: productToEdit?.isOriginal || false,
-    isCheapPrice: productToEdit?.isCheapPrice || false,
-    isFlashSale: productToEdit?.isFlashSale || false,
+    name: productToEdit
+      ? productToEdit.name
+      : duplicateProduct
+      ? `${duplicateProduct.name} (nusxa)`
+      : '',
+    price: seedProduct?.pinduoduoPrice.toString() || '',
+    oldPrice: seedProduct?.oldPrice?.toString() || '',
+    vipPrice: seedProduct?.vipPrice?.toString() || '',
+    isVipOnly: seedProduct?.isVipOnly || false,
+    category: seedProduct?.category || lastDefaults?.category || '',
+    desc: seedProduct?.description || '',
+    sizes: seedProduct?.sizes?.join(', ') || lastDefaults?.sizes || 'S, M, L, XL',
+    isOriginal: seedProduct?.isOriginal ?? lastDefaults?.isOriginal ?? false,
+    isCheapPrice: seedProduct?.isCheapPrice ?? lastDefaults?.isCheapPrice ?? false,
+    isFlashSale: seedProduct?.isFlashSale || false,
     flashSaleHours: '24'
   });
   type MediaDraftItem = {
@@ -1709,9 +1756,9 @@ export const AdminAddProductView: React.FC<{
   };
 
   const [imageItems, setImageItems] = useState<MediaDraftItem[]>(() => {
-    const baseUrls = Array.isArray(productToEdit?.images) ? [...productToEdit.images] : [];
-    const legacyUrls = Array.isArray(productToEdit?.colorVariants)
-      ? productToEdit.colorVariants
+    const baseUrls = Array.isArray(seedProduct?.images) ? [...seedProduct.images] : [];
+    const legacyUrls = Array.isArray(seedProduct?.colorVariants)
+      ? seedProduct.colorVariants
           .map((cv) => (typeof cv?.imageUrl === 'string' ? cv.imageUrl.trim() : ''))
           .filter(Boolean)
       : [];
@@ -1725,7 +1772,7 @@ export const AdminAddProductView: React.FC<{
     }));
   });
   const [videoItems, setVideoItems] = useState<MediaDraftItem[]>(() =>
-    (productToEdit?.videos || []).map((url, idx) => ({
+    (seedProduct?.videos || []).map((url, idx) => ({
       id: `vid-init-${idx}-${Date.now()}`,
       previewUrl: url,
       url
@@ -1733,7 +1780,9 @@ export const AdminAddProductView: React.FC<{
   );
 
   const [tags, setTags] = useState<string[]>(() =>
-    Array.isArray(productToEdit?.tags) ? productToEdit.tags : []
+    Array.isArray(seedProduct?.tags)
+      ? seedProduct.tags
+      : lastDefaults?.tags || []
   );
   const [tagInput, setTagInput] = useState('');
 
@@ -2101,46 +2150,77 @@ export const AdminAddProductView: React.FC<{
     setTags((prev) => prev.filter((t) => t !== tagToRemove));
   };
 
+  const addImageFiles = (files: File[]) => {
+    const imgFiles = files.filter((f) => f.type.startsWith('image/'));
+    if (imgFiles.length === 0) return;
+
+    const newDrafts: MediaDraftItem[] = imgFiles.map((file, idx) => ({
+      id: `img-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      previewUrl: URL.createObjectURL(file),
+      file,
+      isBlobPreview: true,
+      uploading: true
+    }));
+
+    setImageItems((prev) => [...prev, ...newDrafts]);
+
+    newDrafts.forEach((draft) => {
+      if (!draft.file) return;
+      uploadSingleFileToApi(draft.file, 'img')
+        .then((uploadedUrl) => {
+          setImageItems((prev) =>
+            prev.map((item) =>
+              item.id === draft.id
+                ? { ...item, url: uploadedUrl, uploading: false }
+                : item
+            )
+          );
+        })
+        .catch(() => {
+          setImageItems((prev) =>
+            prev.map((item) =>
+              item.id === draft.id ? { ...item, uploading: false } : item
+            )
+          );
+        });
+    });
+  };
+
+  // Global Ctrl+V clipboard image paste in Oddiy shakl mode (never blocks text paste)
+  useEffect(() => {
+    if (addMode !== 'single') return;
+    const onPaste = (e: ClipboardEvent) => {
+      const items = Array.from(e.clipboardData?.items || []);
+      const imgFiles = items
+        .filter((it) => it.type.startsWith('image/'))
+        .map((it) => it.getAsFile())
+        .filter((f): f is File => Boolean(f));
+      if (imgFiles.length === 0) return;
+      e.preventDefault();
+      playSound();
+      addImageFiles(imgFiles);
+      notify(`${imgFiles.length} ta rasm clipboard dan qo'shildi`, 'success');
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addMode]);
+
   const handleMedia = (e: React.ChangeEvent<HTMLInputElement>, type: 'img' | 'vid') => {
     playSound();
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
-    const newDrafts: MediaDraftItem[] = files.map((file, idx) => ({
-      id: `${type}-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-      previewUrl: URL.createObjectURL(file),
-      file,
-      isBlobPreview: true,
-      uploading: type === 'img'
-    }));
-
     if (type === 'img') {
-      setImageItems((prev) => [...prev, ...newDrafts]);
-
-      // Upload product photos cleanly to Cloudflare R2 in the background
-      newDrafts.forEach((draft) => {
-        if (!draft.file) return;
-        const localFile = draft.file;
-
-        uploadSingleFileToApi(localFile, 'img')
-          .then((uploadedUrl) => {
-            setImageItems((prev) =>
-              prev.map((item) =>
-                item.id === draft.id
-                  ? { ...item, url: uploadedUrl, uploading: false }
-                  : item
-              )
-            );
-          })
-          .catch(() => {
-            setImageItems((prev) =>
-              prev.map((item) =>
-                item.id === draft.id ? { ...item, uploading: false } : item
-              )
-            );
-          });
-      });
+      addImageFiles(files);
     } else {
+      const newDrafts: MediaDraftItem[] = files.map((file, idx) => ({
+        id: `vid-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        previewUrl: URL.createObjectURL(file),
+        file,
+        isBlobPreview: true,
+        uploading: false
+      }));
       setVideoItems((prev) => [...prev, ...newDrafts]);
     }
     e.target.value = '';
@@ -2163,7 +2243,7 @@ export const AdminAddProductView: React.FC<{
     }
   };
 
-  const handleSave = async () => {
+  const handleSave = async (saveAndNext = false) => {
     if (savingStatus) return;
     if (isAnalyzingImage) {
       notify("AI rasmni tahlil qilmoqda, iltimos bir necha soniya kuting", 'info');
@@ -2203,7 +2283,6 @@ export const AdminAddProductView: React.FC<{
         notify("Rasm va videolar /api/upload orqali Cloudflare R2 ga yuklanmoqda...", 'info');
       }
 
-      // 1-qadam: Barcha yangi fayllarni avval /api/upload ga yuklab URL olish
       const finalImages = await Promise.all(
         imageItems.map(async (item) => {
           if (item.url) return item.url;
@@ -2252,7 +2331,6 @@ export const AdminAddProductView: React.FC<{
           : undefined
       };
 
-      // 2-qadam: Olingan R2 media URL'lari bilan mahsulotni /api/products ga saqlash
       const savedRes = await safeFetchJSON('/api/products', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2263,7 +2341,49 @@ export const AdminAddProductView: React.FC<{
         })
       });
 
-      onAdd(savedRes?.product || newProduct);
+      const savedProduct: Product = savedRes?.product || newProduct;
+
+      // Remember last used category, sizes, tags & flags for lightning-fast next entry
+      writeLastProductDefaults({
+        category: form.category.trim() || 'Boshqa',
+        sizes: form.sizes,
+        tags: finalTags,
+        isOriginal: form.isOriginal,
+        isCheapPrice: form.isCheapPrice
+      });
+
+      if (saveAndNext && !isEditingExisting && onSavedAndNext) {
+        onSavedAndNext(savedProduct);
+        setSavedQuickCount((c) => c + 1);
+        setImageItems((prev) => {
+          prev.forEach((im) => {
+            if (im.isBlobPreview) URL.revokeObjectURL(im.previewUrl);
+          });
+          return [];
+        });
+        setVideoItems((prev) => {
+          prev.forEach((v) => {
+            if (v.isBlobPreview) URL.revokeObjectURL(v.previewUrl);
+          });
+          return [];
+        });
+        setForm((prev) => ({
+          ...prev,
+          name: '',
+          price: '',
+          oldPrice: '',
+          vipPrice: '',
+          desc: ''
+        }));
+        setTags(finalTags);
+        setTagInput('');
+        setCopySource(null);
+        setAiBannerNotice(null);
+        setAiAnalysisError(null);
+        window.setTimeout(() => nameInputRef.current?.focus(), 60);
+      } else {
+        onAdd(savedProduct);
+      }
     } catch (err: any) {
       notify(err?.message || "Mahsulotni saqlashda xatolik", 'error');
     } finally {
@@ -2271,36 +2391,232 @@ export const AdminAddProductView: React.FC<{
     }
   };
 
-  const setPreset = (type: string) => {
+  // Ctrl+Enter / Cmd+Enter shortcut to Save & Next in single mode
+  useEffect(() => {
+    if (addMode !== 'single' || isEditingExisting) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        handleSave(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const applyTemplatePreset = (tpl: ProductTemplatePreset) => {
     playSound();
-    if (type === 'clothes') setForm({ ...form, category: 'Kiyim', sizes: 'S, M, L, XL, XXL' });
-    if (type === 'shoes') setForm({ ...form, category: 'Oyoq kiyim', sizes: '38, 39, 40, 41, 42, 43, 44' });
-    if (type === 'electronics') setForm({ ...form, category: 'Elektronika', sizes: 'Standard' });
+    setForm((prev) => ({
+      ...prev,
+      category: tpl.category,
+      sizes: tpl.sizes,
+      price: tpl.defaultPrice ?? prev.price,
+      isOriginal: tpl.isOriginal ?? prev.isOriginal,
+      isCheapPrice: tpl.isCheapPrice ?? prev.isCheapPrice
+    }));
+    if (tpl.tags.length > 0) {
+      setTags(tpl.tags);
+    }
+    notify(`"${tpl.label}" shabloni qo'llandi`, 'info');
   };
 
+  const handleSaveCustomTemplate = () => {
+    const label = newTemplateLabel.trim();
+    if (!label) {
+      notify("Shablon nomini kiriting", 'error');
+      return;
+    }
+    const tpl: ProductTemplatePreset = {
+      id: `custom-${Date.now()}`,
+      label,
+      category: form.category.trim() || 'Boshqa',
+      sizes: form.sizes.trim() || 'Standard',
+      tags: [...tags],
+      isOriginal: form.isOriginal,
+      isCheapPrice: form.isCheapPrice,
+      defaultPrice: form.price || undefined,
+      custom: true
+    };
+    const next = [tpl, ...customTemplates].slice(0, 12);
+    setCustomTemplates(next);
+    writeCustomProductTemplates(next);
+    setNewTemplateLabel('');
+    setShowNewTemplateBox(false);
+    notify(`"${label}" shabloni saqlandi`, 'success');
+  };
+
+  const deleteCustomTemplate = (id: string) => {
+    playSound();
+    const next = customTemplates.filter((t) => t.id !== id);
+    setCustomTemplates(next);
+    writeCustomProductTemplates(next);
+  };
+
+  const allTemplates = [...BUILT_IN_PRODUCT_TEMPLATES, ...customTemplates];
+  const singleUzsPreview =
+    Number(form.price) > 0 ? Math.round(Number(form.price) * MARKUP_RATE * CURRENCY_RATE) : 0;
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <PageHeader
-        title={productToEdit ? 'Mahsulotni tahrirlash' : "Yangi mahsulot qo'shish"}
-        subtitle="Mahsulot ma'lumotlari, narxi, variant rasmlari va razmerlarini kiriting"
+        title={
+          productToEdit
+            ? 'Mahsulotni tahrirlash'
+            : duplicateProduct
+            ? 'Nusxadan yangi mahsulot'
+            : "Yangi mahsulot qo'shish"
+        }
+        subtitle={
+          savedQuickCount > 0
+            ? `Bu sessiyada ${savedQuickCount} ta mahsulot tez qo'shildi · Ctrl+V rasm, Ctrl+Enter saqlab keyingisiga`
+            : "Mahsulot ma'lumotlari, narxi, variant rasmlari va razmerlarini tez kiriting"
+        }
         onBack={() => {
           playSound();
           onBack();
         }}
         action={
-          <div className="flex gap-2">
-            <button type="button" onClick={() => setPreset('clothes')} className="px-3 py-1.5 rounded-xl yuyu-glass-subtle text-xs font-medium hover:bg-white/90 dark:hover:bg-slate-800">
-              Kiyim
-            </button>
-            <button type="button" onClick={() => setPreset('shoes')} className="px-3 py-1.5 rounded-xl yuyu-glass-subtle text-xs font-medium hover:bg-white/90 dark:hover:bg-slate-800">
-              Oyoq kiyim
-            </button>
-            <button type="button" onClick={() => setPreset('electronics')} className="px-3 py-1.5 rounded-xl yuyu-glass-subtle text-xs font-medium hover:bg-white/90 dark:hover:bg-slate-800">
-              Elektronika
-            </button>
-          </div>
+          !isEditingExisting ? (
+            <div className="flex items-center gap-1 p-1 rounded-xl yuyu-glass-subtle border border-slate-200/75 dark:border-slate-700/75">
+              <button
+                type="button"
+                onClick={() => {
+                  playSound();
+                  setAddMode('single');
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  addMode === 'single'
+                    ? 'bg-[#0F294A] text-white dark:bg-blue-600'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Oddiy shakl
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound();
+                  setAddMode('batch');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  addMode === 'batch'
+                    ? 'bg-[#0F294A] text-white dark:bg-blue-600'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Layers size={13} />
+                <span>Tezkor jadval</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound();
+                  setAddMode('csv');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  addMode === 'csv'
+                    ? 'bg-[#0F294A] text-white dark:bg-blue-600'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <FileSpreadsheet size={13} />
+                <span>CSV / Excel</span>
+              </button>
+            </div>
+          ) : undefined
         }
       />
+
+      {addMode === 'batch' && !isEditingExisting ? (
+        <AdminBatchProductTable
+          initialDefaults={lastDefaults || readLastProductDefaults()}
+          customTemplates={customTemplates}
+          uploadImage={(file) => uploadSingleFileToApi(file, 'img')}
+          safeFetchJSON={safeFetchJSON}
+          notify={notify}
+          playSound={playSound}
+          onSavedProducts={(items) => {
+            setSavedQuickCount((c) => c + items.length);
+            if (onBatchSaved) onBatchSaved(items);
+          }}
+        />
+      ) : addMode === 'csv' && !isEditingExisting ? (
+        <AdminCsvImportPanel
+          safeFetchJSON={safeFetchJSON}
+          notify={notify}
+          playSound={playSound}
+          onSavedProducts={(items) => {
+            setSavedQuickCount((c) => c + items.length);
+            if (onBatchSaved) onBatchSaved(items);
+          }}
+        />
+      ) : (
+        <>
+          {/* 1-Click Quick Templates Bar */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-semibold text-slate-500 mr-1">Tez shablon:</span>
+            {allTemplates.map((tpl) => (
+              <div key={tpl.id} className="inline-flex items-center rounded-xl yuyu-glass-subtle border border-slate-200/80 dark:border-slate-700 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => applyTemplatePreset(tpl)}
+                  className="px-3 py-1.5 text-xs font-medium hover:bg-white/90 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {tpl.label}
+                </button>
+                {tpl.custom && (
+                  <button
+                    type="button"
+                    onClick={() => deleteCustomTemplate(tpl.id)}
+                    aria-label={`${tpl.label} shablonini o'chirish`}
+                    className="pr-2 pl-0.5 py-1.5 text-slate-400 hover:text-red-500 cursor-pointer"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            ))}
+            {showNewTemplateBox ? (
+              <div className="inline-flex items-center gap-1.5">
+                <input
+                  value={newTemplateLabel}
+                  onChange={(e) => setNewTemplateLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveCustomTemplate();
+                    }
+                  }}
+                  placeholder="Shablon nomi"
+                  autoFocus
+                  className="px-2.5 py-1 rounded-lg yuyu-glass-input text-xs outline-none focus:border-[#0F294A] w-32"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveCustomTemplate}
+                  className="px-2.5 py-1 rounded-lg bg-[#0F294A] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Saqlash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowNewTemplateBox(false)}
+                  className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowNewTemplateBox(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-600 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-[#0F294A] cursor-pointer whitespace-nowrap"
+              >
+                <BookmarkPlus size={12} />
+                <span>Shablon sifatida saqlash</span>
+              </button>
+            )}
+          </div>
 
       <AnimatePresence>
         {aiBannerNotice && (
@@ -2414,6 +2730,7 @@ export const AdminAddProductView: React.FC<{
               )}
             </div>
             <input
+              ref={nameInputRef}
               className="w-full px-4 py-3 yuyu-glass-input rounded-xl text-sm outline-none focus:border-[#0F294A]"
               placeholder="Masalan: Zamonaviy erkaklar charm kurtkasi"
               value={form.name}
@@ -2421,24 +2738,54 @@ export const AdminAddProductView: React.FC<{
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Asl narxi (Yuan)</label>
-              <input
-                type="number"
-                className="w-full px-4 py-3 yuyu-glass-input rounded-xl text-sm font-mono outline-none focus:border-[#0F294A]"
-                value={form.price}
-                onChange={(e) => setForm({ ...form, price: e.target.value })}
-              />
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Asl narxi (Yuan)</label>
+                  {singleUzsPreview > 0 && (
+                    <span className="text-[11px] font-mono tabular-nums font-bold text-[#0F294A] dark:text-blue-400">
+                      ≈ {singleUzsPreview.toLocaleString()} so&apos;m
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="number"
+                  className="w-full px-4 py-3 yuyu-glass-input rounded-xl text-sm font-mono tabular-nums outline-none focus:border-[#0F294A]"
+                  value={form.price}
+                  onChange={(e) => setForm({ ...form, price: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Eski narxi (ixtiyoriy)</label>
+                <input
+                  type="number"
+                  className="w-full px-4 py-3 yuyu-glass-input rounded-xl text-sm font-mono tabular-nums outline-none focus:border-[#0F294A]"
+                  value={form.oldPrice}
+                  onChange={(e) => setForm({ ...form, oldPrice: e.target.value })}
+                />
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Eski narxi (ixtiyoriy)</label>
-              <input
-                type="number"
-                className="w-full px-4 py-3 yuyu-glass-input rounded-xl text-sm font-mono outline-none focus:border-[#0F294A]"
-                value={form.oldPrice}
-                onChange={(e) => setForm({ ...form, oldPrice: e.target.value })}
-              />
+            {/* Quick Yuan price presets */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-slate-400 mr-0.5">Tez narx:</span>
+              {QUICK_PRICE_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    playSound();
+                    setForm((prev) => ({ ...prev, price: String(preset) }));
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-mono tabular-nums font-semibold border transition-colors cursor-pointer ${
+                    form.price === String(preset)
+                      ? 'bg-[#0F294A] text-white border-[#0F294A] dark:bg-blue-600 dark:border-blue-600'
+                      : 'yuyu-glass-subtle border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-[#0F294A]'
+                  }`}
+                >
+                  {preset} ¥
+                </button>
+              ))}
             </div>
           </div>
 
@@ -2796,13 +3143,36 @@ export const AdminAddProductView: React.FC<{
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-3 sm:grid-cols-3 gap-3">
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingImages(true);
+              }}
+              onDragLeave={() => setIsDraggingImages(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDraggingImages(false);
+                const files = Array.from(e.dataTransfer.files || []);
+                if (files.length > 0) {
+                  playSound();
+                  addImageFiles(files);
+                }
+              }}
+              className={`grid grid-cols-3 sm:grid-cols-3 gap-3 rounded-2xl transition-all ${
+                isDraggingImages
+                  ? 'ring-2 ring-[#0F294A] bg-sky-50/60 dark:bg-blue-950/30 p-2'
+                  : ''
+              }`}
+            >
               <label className="aspect-square border-2 border-dashed border-slate-300/80 dark:border-slate-700 rounded-2xl flex flex-col items-center justify-center text-slate-400 cursor-pointer hover:bg-white/70 dark:hover:bg-slate-800/60 hover:border-[#2563EB] transition-colors p-2 text-center">
                 <ImageIcon size={22} />
                 <span className="text-[11px] mt-1 font-medium text-slate-600 dark:text-slate-300">
                   Rasmlar yuklash
                 </span>
-                <span className="text-[9px] text-slate-400 mt-0.5">Ko&apos;p rasm tanlash</span>
+                <span className="text-[9px] text-slate-400 mt-0.5 inline-flex items-center gap-0.5">
+                  <ClipboardPaste size={9} />
+                  <span>Drop / Ctrl+V</span>
+                </span>
                 <input
                   type="file"
                   className="hidden"
@@ -2950,32 +3320,52 @@ export const AdminAddProductView: React.FC<{
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={Boolean(savingStatus) || isAnalyzingImage}
-            onClick={handleSave}
-            className="w-full min-h-[46px] py-3.5 bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 text-white font-semibold rounded-xl text-sm transition-colors disabled:opacity-60 inline-flex items-center justify-center gap-2"
-          >
-            {isAnalyzingImage ? (
-              <>
-                <Loader2 size={16} className="animate-spin" />
-                <span>Tahlil qilinmoqda...</span>
-              </>
-            ) : savingStatus ? (
-              <>
-                <Loader2 size={16} className="animate-spin" />
-                <span>
-                  {savingStatus === 'uploading'
-                    ? 'Fayllar R2 ga yuklanmoqda...'
-                    : 'Mahsulot bazaga saqlanmoqda...'}
-                </span>
-              </>
-            ) : (
-              <span>{productToEdit ? "O'zgarishlarni saqlash" : "Mahsulotni qo'shish"}</span>
+          <div className="space-y-2.5">
+            {!isEditingExisting && (
+              <button
+                type="button"
+                disabled={Boolean(savingStatus) || isAnalyzingImage}
+                onClick={() => handleSave(true)}
+                className="w-full min-h-[46px] py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl text-sm transition-colors disabled:opacity-60 inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {savingStatus ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : (
+                  <PlusCircle size={16} />
+                )}
+                <span>Saqlab, keyingisiga o&apos;tish (Ctrl+Enter)</span>
+              </button>
             )}
-          </button>
+
+            <button
+              type="button"
+              disabled={Boolean(savingStatus) || isAnalyzingImage}
+              onClick={() => handleSave(false)}
+              className="w-full min-h-[46px] py-3.5 bg-[#0F294A] hover:bg-[#163A66] dark:bg-blue-600 text-white font-semibold rounded-xl text-sm transition-colors disabled:opacity-60 inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {isAnalyzingImage ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" />
+                  <span>Tahlil qilinmoqda...</span>
+                </>
+              ) : savingStatus ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" />
+                  <span>
+                    {savingStatus === 'uploading'
+                      ? 'Fayllar R2 ga yuklanmoqda...'
+                      : 'Mahsulot bazaga saqlanmoqda...'}
+                  </span>
+                </>
+              ) : (
+                <span>{productToEdit ? "O'zgarishlarni saqlash" : "Saqlash va katalogga o'tish"}</span>
+              )}
+            </button>
+          </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };
@@ -2983,10 +3373,11 @@ export const AdminAddProductView: React.FC<{
 export const ManageProductsView: React.FC<{
   products: Product[];
   onEdit: (p: Product) => void;
+  onDuplicate?: (p: Product) => void;
   onDelete: (id: string) => void;
   onBack: () => void;
   playSound: () => void;
-}> = ({ products, onEdit, onDelete, onBack, playSound }) => {
+}> = ({ products, onEdit, onDuplicate, onDelete, onBack, playSound }) => {
   const [q, setQ] = useState('');
   const filtered = products.filter((p) => p.name.toLowerCase().includes(q.toLowerCase()));
 
@@ -3028,6 +3419,20 @@ export const ManageProductsView: React.FC<{
                 </p>
               </div>
               <div className="flex gap-1.5 shrink-0">
+                {onDuplicate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound();
+                      onDuplicate(p);
+                    }}
+                    title="Nusxa olib tez qo'shish"
+                    aria-label="Nusxa olish"
+                    className="p-2 rounded-xl yuyu-glass-subtle text-slate-600 dark:text-slate-300 hover:text-[#0F294A] hover:bg-white/90 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Copy size={15} />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -3035,7 +3440,7 @@ export const ManageProductsView: React.FC<{
                     onEdit(p);
                   }}
                   aria-label="Tahrirlash"
-                  className="p-2 rounded-xl yuyu-glass-subtle text-slate-600 dark:text-slate-300 hover:bg-white/90 dark:hover:bg-slate-800"
+                  className="p-2 rounded-xl yuyu-glass-subtle text-slate-600 dark:text-slate-300 hover:bg-white/90 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   <Edit3 size={15} />
                 </button>
@@ -3046,7 +3451,7 @@ export const ManageProductsView: React.FC<{
                     onDelete(p.id);
                   }}
                   aria-label="O'chirish"
-                  className="p-2 rounded-xl yuyu-glass-subtle text-slate-500 hover:text-red-600 hover:border-red-300"
+                  className="p-2 rounded-xl yuyu-glass-subtle text-slate-500 hover:text-red-600 hover:border-red-300 cursor-pointer"
                 >
                   <Trash2 size={15} />
                 </button>
