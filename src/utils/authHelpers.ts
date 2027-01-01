@@ -152,3 +152,163 @@ export function writeRecentClient(profile: RecentClientProfile | null) {
     }
   } catch {}
 }
+
+export const SESSION_ID_KEY = 'yuyu_shop_session_id';
+export const LEGACY_SESSION_ID_KEY = 'ruslan_shop_session_id';
+export const CACHED_USER_KEY = 'yuyu_shop_cached_user';
+export const LAST_VIEW_KEY = 'yuyu_shop_last_view';
+
+const RESTORABLE_VIEWS = new Set([
+  'home',
+  'catalog',
+  'orders',
+  'profile',
+  'tayyor_bozor',
+  'find_product',
+  'auction',
+  'admin_orders',
+  'admin_products',
+  'admin_banners',
+  'admin_users',
+  'admin_promo',
+  'admin_support',
+  'admin_custom_requests',
+  'admin_access',
+  'admin_security',
+  'admin_auctions',
+  'admin_seller_payouts',
+  'admin_tayyor_bozor',
+  'admin_affiliates'
+]);
+
+function buildComparableIdentitySet(value: string | undefined | null): Set<string> {
+  const out = new Set<string>();
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return out;
+  out.add(trimmed);
+  out.add(trimmed.toLowerCase());
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length >= 9) {
+    const local9 =
+      digits.startsWith('998') && digits.length >= 12 ? digits.slice(3, 12) : digits.slice(-9);
+    out.add(local9);
+    out.add(`998${local9}`);
+    out.add(`+998${local9}`);
+    out.add(digits);
+    out.add(`+${digits}`);
+  }
+  return out;
+}
+
+export function getCanonicalUserId(
+  user: { telegramId?: string; phoneNumber?: string; email?: string } | null | undefined
+): string {
+  if (!user) return '';
+  return String(user.telegramId || user.phoneNumber || user.email || '').trim();
+}
+
+export function matchesUserIdentity(
+  user:
+    | { telegramId?: string; phoneNumber?: string; email?: string; googleId?: string }
+    | null
+    | undefined,
+  identifier: string | undefined | null
+): boolean {
+  if (!user || !identifier) return false;
+  const target = buildComparableIdentitySet(identifier);
+  if (target.size === 0) return false;
+  const userCandidates = [
+    user.telegramId,
+    user.phoneNumber,
+    user.email,
+    user.googleId ? `google_${user.googleId}` : '',
+    user.googleId
+  ];
+  for (const cand of userCandidates) {
+    const candSet = buildComparableIdentitySet(cand);
+    for (const v of candSet) {
+      if (target.has(v)) return true;
+    }
+  }
+  return false;
+}
+
+export function readStoredSessionId(): string {
+  try {
+    return (
+      localStorage.getItem(SESSION_ID_KEY) ||
+      localStorage.getItem(LEGACY_SESSION_ID_KEY) ||
+      ''
+    ).trim();
+  } catch {
+    return '';
+  }
+}
+
+export function persistCachedSessionUser<
+  T extends { telegramId?: string; phoneNumber?: string; email?: string }
+>(user: T | null | undefined): void {
+  if (!user || typeof user !== 'object') return;
+  const canonicalId = getCanonicalUserId(user);
+  if (!canonicalId) return;
+  try {
+    const clone: Record<string, unknown> = { ...(user as Record<string, unknown>) };
+    delete clone.password;
+    delete clone._id;
+    delete clone.__v;
+    localStorage.setItem(SESSION_ID_KEY, canonicalId);
+    localStorage.setItem(CACHED_USER_KEY, JSON.stringify(clone));
+  } catch {}
+}
+
+export function readCachedSessionUser<
+  T extends { telegramId?: string; phoneNumber?: string; email?: string; googleId?: string }
+>(): T | null {
+  try {
+    const raw = localStorage.getItem(CACHED_USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const sessionId = readStoredSessionId();
+    if (!sessionId) {
+      const fallbackId = getCanonicalUserId(parsed);
+      if (!fallbackId) return null;
+      return parsed as T;
+    }
+    if (matchesUserIdentity(parsed, sessionId)) {
+      return parsed as T;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearCachedSessionUser(): void {
+  try {
+    localStorage.removeItem(SESSION_ID_KEY);
+    localStorage.removeItem(LEGACY_SESSION_ID_KEY);
+    localStorage.removeItem(CACHED_USER_KEY);
+    localStorage.removeItem(LAST_VIEW_KEY);
+  } catch {}
+}
+
+export function writeLastSafeView(view: string): void {
+  if (!RESTORABLE_VIEWS.has(view)) return;
+  try {
+    localStorage.setItem(LAST_VIEW_KEY, view);
+  } catch {}
+}
+
+export function readLastSafeView(): string | null {
+  try {
+    const saved = (localStorage.getItem(LAST_VIEW_KEY) || '').trim();
+    if (saved && RESTORABLE_VIEWS.has(saved)) {
+      return saved;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+

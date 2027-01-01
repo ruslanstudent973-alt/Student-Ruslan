@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import connectToDatabase, { isMongoConfigured } from "@/lib/mongodb";
+import connectToDatabase, { getDb, isMongoConfigured } from "@/lib/mongodb";
 import { verifyNextAdminDevice } from "@/lib/adminAuth";
+import {
+  attachNextSessionCookie,
+  createUserSession,
+} from "@/lib/userSession";
 import {
   enforceApiSecurity,
   recordAuthorizedLogin,
@@ -257,6 +261,18 @@ export async function POST(request: NextRequest) {
     }
 
     const safeUser = serializeUser(userDoc);
+    const db = await getDb();
+    const adminDeviceToken = (request.headers.get("x-admin-device-token") || "").trim();
+    const session = await createUserSession(
+      db,
+      {
+        telegramId: safeUser.telegramId,
+        phoneNumber: safeUser.phoneNumber,
+        email: safeUser.email,
+        isAdmin: Boolean(safeUser.isAdmin),
+      },
+      safeUser.isAdmin ? adminDeviceToken : undefined
+    );
 
     void recordAuthorizedLogin({
       ctx: clientCtx,
@@ -266,11 +282,16 @@ export async function POST(request: NextRequest) {
       isAdmin: Boolean(safeUser.isAdmin),
     });
 
-    return NextResponse.json({
-      success: true,
-      isNewUser,
-      user: safeUser,
-    });
+    const response = NextResponse.json(
+      {
+        success: true,
+        isNewUser,
+        user: safeUser,
+      },
+      { headers: { "Cache-Control": "private, no-store, max-age=0" } }
+    );
+    attachNextSessionCookie(response, request, session.token);
+    return response;
   } catch (err: any) {
     return NextResponse.json(
       { error: err?.message || "Google orqali kirishda xatolik yuz berdi" },

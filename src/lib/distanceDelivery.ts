@@ -7,8 +7,9 @@ export interface SavedAddress {
   region?: string;
   district?: string;
   landmark?: string;
-  lat: number;
-  lng: number;
+  source?: "manual" | "map";
+  lat?: number;
+  lng?: number;
   distanceFromNavoiyKm?: number;
   isDefault?: boolean;
   updatedAt?: string;

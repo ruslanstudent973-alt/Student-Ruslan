@@ -1193,7 +1193,7 @@ const AdminOrderCard: React.FC<{
   safeFetchJSON?: (url: string, options?: RequestInit) => Promise<any>;
   onUpdateStatus: (id: string, status: Order['status'], trackNumber?: string) => void;
   onUpdateCargoStatus?: (id: string, cargoStatus: CargoStage, trackingCode?: string) => Promise<void> | void;
-  onSaveCargoWeighing?: (orderId: string, data: { trackingCode: string; cargoWeightKg: number; cargoRatePerKg: number; cargoMethod: 'avto' | 'avia'; deliveryAddressSnapshot?: SavedAddress | null }) => Promise<void> | void;
+  onSaveCargoWeighing?: (orderId: string, data: { trackingCode: string; cargoWeightKg: number; cargoRatePerKg: number; cargoMethod: 'avto' | 'avia'; deliveryAddressSnapshot?: SavedAddress | null; distanceFromNavoiyKm?: number }) => Promise<void> | void;
   onApproveCargoPayment?: (orderId: string) => Promise<void> | void;
   onDispatchFromNavoiy?: (orderId: string) => Promise<void> | void;
   onDelete: (id: string) => void;
@@ -1210,6 +1210,15 @@ const AdminOrderCard: React.FC<{
   const [selectedSnapshot, setSelectedSnapshot] = useState<SavedAddress | null>(
     order.deliveryAddressSnapshot || null
   );
+  const [distanceInput, setDistanceInput] = useState<string>(() => {
+    const initialDist =
+      typeof order.distanceFromNavoiyKm === 'number' && order.distanceFromNavoiyKm >= 0
+        ? order.distanceFromNavoiyKm
+        : typeof order.deliveryAddressSnapshot?.distanceFromNavoiyKm === 'number'
+        ? order.deliveryAddressSnapshot.distanceFromNavoiyKm
+        : 0;
+    return initialDist > 0 ? String(initialDist) : '';
+  });
   const [customerAddresses, setCustomerAddresses] = useState<SavedAddress[]>([]);
   const [loadingCustomerAddrs, setLoadingCustomerAddrs] = useState(false);
 
@@ -1226,10 +1235,12 @@ const AdminOrderCard: React.FC<{
 
   const parsedWeight = parseFloat(weightInput) || 0;
   const parsedRate = parseFloat(rateInput) || 0;
+  const parsedDistanceKm = Math.max(0, parseFloat(distanceInput) || 0);
+  const hasDistanceCharge = Boolean(selectedSnapshot) || parsedDistanceKm > 0;
   const calculatedCargoFee = Math.round(parsedWeight * parsedRate);
   const tariff = resolveDistanceTariff(storeConfig);
-  const calculatedDistanceFee = selectedSnapshot
-    ? calculateDistanceDeliveryFee(selectedSnapshot.distanceFromNavoiyKm || 0, tariff)
+  const calculatedDistanceFee = hasDistanceCharge
+    ? calculateDistanceDeliveryFee(parsedDistanceKm, tariff)
     : null;
   const calculatedCombinedTotal = calculatedCargoFee + (calculatedDistanceFee?.feeUzs || 0);
   const holdMeta = getWarehouseHoldMeta(order.warehouseHoldStatus);
@@ -1240,7 +1251,14 @@ const AdminOrderCard: React.FC<{
     if (order.cargoRatePerKg) setRateInput(String(order.cargoRatePerKg));
     if (order.cargoMethod) setCargoMethod(order.cargoMethod);
     if (order.deliveryAddressSnapshot) setSelectedSnapshot(order.deliveryAddressSnapshot);
-  }, [order.trackingCode, order.trackNumber, order.cargoWeightKg, order.cargoRatePerKg, order.cargoMethod, order.deliveryAddressSnapshot]);
+    const nextDist =
+      typeof order.distanceFromNavoiyKm === 'number' && order.distanceFromNavoiyKm >= 0
+        ? order.distanceFromNavoiyKm
+        : typeof order.deliveryAddressSnapshot?.distanceFromNavoiyKm === 'number'
+        ? order.deliveryAddressSnapshot.distanceFromNavoiyKm
+        : 0;
+    setDistanceInput(nextDist > 0 ? String(nextDist) : '');
+  }, [order.trackingCode, order.trackNumber, order.cargoWeightKg, order.cargoRatePerKg, order.cargoMethod, order.deliveryAddressSnapshot, order.distanceFromNavoiyKm]);
 
   const handleLoadCustomerAddresses = async () => {
     if (!safeFetchJSON || loadingCustomerAddrs) return;
@@ -1252,7 +1270,11 @@ const AdminOrderCard: React.FC<{
       if (res?.success && Array.isArray(res.addresses)) {
         setCustomerAddresses(res.addresses);
         if (!selectedSnapshot && res.addresses.length > 0) {
-          setSelectedSnapshot(res.addresses.find((a: SavedAddress) => a.isDefault) || res.addresses[0]);
+          const picked = res.addresses.find((a: SavedAddress) => a.isDefault) || res.addresses[0];
+          setSelectedSnapshot(picked);
+          if (typeof picked.distanceFromNavoiyKm === 'number' && picked.distanceFromNavoiyKm >= 0) {
+            setDistanceInput(picked.distanceFromNavoiyKm > 0 ? String(picked.distanceFromNavoiyKm) : '');
+          }
         }
       }
     } catch {
@@ -1508,12 +1530,12 @@ const AdminOrderCard: React.FC<{
           </div>
         </div>
 
-        {/* Pinned Map Destination & Distance Delivery Attachment */}
-        <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 p-3 space-y-2 text-xs">
+        {/* Destination Address & Editable Distance (Navoiy → Uyigacha) */}
+        <div className="rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 p-3 space-y-2.5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5">
               <MapPin size={13} className="text-[#2563EB]" />
-              <span>Xarita manzili (Navoiy → Uyigacha)</span>
+              <span>Manzil va masofa (Navoiy → Uyigacha)</span>
             </span>
             <button
               type="button"
@@ -1531,9 +1553,11 @@ const AdminOrderCard: React.FC<{
                 <p className="font-medium text-slate-900 dark:text-white truncate">
                   {selectedSnapshot.label}: {selectedSnapshot.formattedAddress}
                 </p>
-                <p className="text-[11px] font-mono text-slate-500">
-                  Masofa: {formatDistanceLabel(selectedSnapshot.distanceFromNavoiyKm || 0)} · Bepul zona: {tariff.freeDeliveryRadiusKm} km
-                </p>
+                {selectedSnapshot.landmark && (
+                  <p className="text-[11px] text-slate-500 truncate">
+                    Mo&apos;ljal: {selectedSnapshot.landmark}
+                  </p>
+                )}
               </div>
               <span
                 className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold shrink-0 ${
@@ -1549,9 +1573,28 @@ const AdminOrderCard: React.FC<{
             </div>
           ) : (
             <p className="text-[11px] text-slate-500">
-              Xaritadan manzil biriktirilmagan (0 so&apos;m — olib ketish / Navoiy ichi).
+              Saqlangan manzil biriktirilmagan (pastdan masofani qo&apos;lda kiritsangiz ham bo&apos;ladi).
             </p>
           )}
+
+          {/* Editable Distance (km) Input for Admin */}
+          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+            <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 shrink-0">
+              Masofa (km):
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="1"
+              value={distanceInput}
+              onChange={(e) => setDistanceInput(e.target.value)}
+              placeholder="0"
+              className="w-24 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono text-slate-900 dark:text-white outline-none focus:border-[#2563EB]"
+            />
+            <span className="text-[11px] text-slate-500 font-mono">
+              Bepul zona: ≤{tariff.freeDeliveryRadiusKm} km · {tariff.distanceRatePerKmUzs.toLocaleString()} so&apos;m/km
+            </span>
+          </div>
 
           {customerAddresses.length > 0 && (
             <div className="flex flex-wrap gap-1.5 pt-1">
@@ -1559,7 +1602,11 @@ const AdminOrderCard: React.FC<{
                 <button
                   key={addr.id}
                   type="button"
-                  onClick={() => setSelectedSnapshot(addr)}
+                  onClick={() => {
+                    setSelectedSnapshot(addr);
+                    const km = typeof addr.distanceFromNavoiyKm === 'number' ? addr.distanceFromNavoiyKm : 0;
+                    setDistanceInput(km > 0 ? String(km) : '');
+                  }}
                   className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold border cursor-pointer ${
                     selectedSnapshot?.id === addr.id
                       ? 'bg-[#2563EB] border-[#2563EB] text-white'
@@ -1572,7 +1619,10 @@ const AdminOrderCard: React.FC<{
               {selectedSnapshot && (
                 <button
                   type="button"
-                  onClick={() => setSelectedSnapshot(null)}
+                  onClick={() => {
+                    setSelectedSnapshot(null);
+                    setDistanceInput('');
+                  }}
                   className="px-2 py-1 rounded-lg text-[10px] text-slate-500 hover:text-red-600 cursor-pointer"
                 >
                   Bekor qilish
@@ -1609,6 +1659,9 @@ const AdminOrderCard: React.FC<{
                   cargoRatePerKg: parsedRate,
                   cargoMethod,
                   deliveryAddressSnapshot: selectedSnapshot
+                    ? { ...selectedSnapshot, distanceFromNavoiyKm: parsedDistanceKm }
+                    : null,
+                  distanceFromNavoiyKm: parsedDistanceKm
                 });
               } finally {
                 setSavingCargoWeigh(false);
@@ -1830,7 +1883,7 @@ export const AdminOrdersView: React.FC<{
   onStoreConfigUpdated?: (next: DistanceTariffConfig) => void;
   onUpdateStatus: (id: string, status: Order['status'], trackNumber?: string) => void;
   onUpdateCargoStatus?: (id: string, cargoStatus: CargoStage, trackingCode?: string) => Promise<void> | void;
-  onSaveCargoWeighing?: (orderId: string, data: { trackingCode: string; cargoWeightKg: number; cargoRatePerKg: number; cargoMethod: 'avto' | 'avia'; deliveryAddressSnapshot?: SavedAddress | null }) => Promise<void> | void;
+  onSaveCargoWeighing?: (orderId: string, data: { trackingCode: string; cargoWeightKg: number; cargoRatePerKg: number; cargoMethod: 'avto' | 'avia'; deliveryAddressSnapshot?: SavedAddress | null; distanceFromNavoiyKm?: number }) => Promise<void> | void;
   onApproveCargoPayment?: (orderId: string) => Promise<void> | void;
   onDispatchFromNavoiy?: (orderId: string) => Promise<void> | void;
   onDelete: (id: string) => void;
@@ -3600,7 +3653,7 @@ export const ManageProductsView: React.FC<{
               className="yuyu-glass p-4 rounded-3xl flex items-center gap-4"
             >
               <div className="w-16 h-16 rounded-2xl bg-white/75 dark:bg-slate-800/75 p-1.5 shrink-0 overflow-hidden">
-                <SafeImage src={p.images?.[0]} alt={p.name} className="w-full h-full object-contain" />
+                <SafeImage src={p.images?.[0]} alt={p.name} optimizeWidth={180} optimizeQuality={72} className="w-full h-full object-contain" />
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-xs text-slate-500">{p.category}</p>
@@ -3756,7 +3809,7 @@ export const ManageBannersView: React.FC<{
               className="yuyu-glass rounded-3xl overflow-hidden flex flex-col"
             >
               <div className="aspect-[16/9] bg-slate-100/70 dark:bg-slate-800/70 overflow-hidden">
-                <SafeImage src={b.image} alt={b.title} className="w-full h-full object-cover" />
+                <SafeImage src={b.image} alt={b.title} optimizeWidth={720} optimizeQuality={78} className="w-full h-full object-cover" />
               </div>
               <div className="p-5 flex items-center justify-between gap-4">
                 <div className="min-w-0">

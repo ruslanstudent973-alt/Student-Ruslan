@@ -8,6 +8,7 @@ import { MARKUP_RATE, CURRENCY_RATE } from '../constants';
 import { getEffectiveVipStatus } from '../utils/vip';
 import { useAdminAccess } from './AdminOnlyGuard';
 import { Tilt3DGlassCard } from './GlassMotionPrimitives';
+import { getOptimizedImageUrl } from '../lib/imageSpeed';
 
 export const YUYU_AUTH_IMAGE = '/images/yuyu-auth-showcase.webp';
 export const YUYU_HERO_IMAGE = '/images/yuyu-hero-storefront.webp';
@@ -51,6 +52,20 @@ export const YuyuMonogram: React.FC<{ size?: number; inverted?: boolean }> = ({
   </svg>
 );
 
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
+const loadedImageUrlCache = new Set<string>();
+
+function rememberLoadedImage(url: string) {
+  if (!url || (url.startsWith('data:') && url.length > 2048)) return;
+  loadedImageUrlCache.add(url);
+  if (loadedImageUrlCache.size > 400) {
+    const first = loadedImageUrlCache.values().next().value;
+    if (first) loadedImageUrlCache.delete(first);
+  }
+}
+
 export const SafeImage: React.FC<{
   src?: string;
   alt: string;
@@ -58,16 +73,53 @@ export const SafeImage: React.FC<{
   fallbackLabel?: string;
   priority?: boolean;
   sizes?: string;
-}> = React.memo(({ src, alt, className = '', fallbackLabel, priority = false, sizes }) => {
+  optimizeWidth?: number;
+  optimizeQuality?: number;
+}> = React.memo(({
+  src,
+  alt,
+  className = '',
+  fallbackLabel,
+  priority = false,
+  sizes,
+  optimizeWidth = 640,
+  optimizeQuality = 76
+}) => {
+  const baseSrc = React.useMemo(
+    () => (optimizeWidth > 0 ? getOptimizedImageUrl(src, optimizeWidth, optimizeQuality) : (src || '')),
+    [src, optimizeWidth, optimizeQuality]
+  );
+  const [retryCount, setRetryCount] = useState(0);
+  const finalSrc = React.useMemo(() => {
+    if (!baseSrc) return '';
+    if (retryCount === 0 || baseSrc.startsWith('data:') || baseSrc.startsWith('blob:')) {
+      return baseSrc;
+    }
+    const sep = baseSrc.includes('?') ? '&' : '?';
+    return `${baseSrc}${sep}retry=${retryCount}`;
+  }, [baseSrc, retryCount]);
+
+  const imgRef = React.useRef<HTMLImageElement | null>(null);
   const [errored, setErrored] = useState(false);
-  const [loaded, setLoaded] = useState(priority);
+  const [loaded, setLoaded] = useState(
+    () => Boolean(priority) || Boolean(baseSrc && loadedImageUrlCache.has(baseSrc))
+  );
 
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     setErrored(false);
-    setLoaded(Boolean(priority));
-  }, [src, priority]);
+    setRetryCount(0);
+    const el = imgRef.current;
+    const isAlreadyReady =
+      Boolean(priority) ||
+      Boolean(baseSrc && loadedImageUrlCache.has(baseSrc)) ||
+      Boolean(el && el.complete && el.naturalWidth > 0);
+    setLoaded(isAlreadyReady);
+    if (isAlreadyReady && baseSrc && el && el.complete && el.naturalWidth > 0) {
+      rememberLoadedImage(baseSrc);
+    }
+  }, [baseSrc, priority]);
 
-  if (!src || errored) {
+  if (!finalSrc || errored) {
     return (
       <div
         className={`flex flex-col items-center justify-center bg-slate-100/80 dark:bg-slate-800/80 text-slate-400 dark:text-slate-500 p-4 text-center ${className}`}
@@ -91,15 +143,25 @@ export const SafeImage: React.FC<{
         />
       )}
       <img
-        src={src}
+        ref={imgRef}
+        src={finalSrc}
         alt={alt}
         loading={priority ? 'eager' : 'lazy'}
         decoding={priority ? 'sync' : 'async'}
         fetchPriority={priority ? 'high' : 'auto'}
         sizes={sizes || '(max-width: 768px) 50vw, 25vw'}
         referrerPolicy="no-referrer"
-        onLoad={() => setLoaded(true)}
-        onError={() => setErrored(true)}
+        onLoad={() => {
+          rememberLoadedImage(baseSrc);
+          setLoaded(true);
+        }}
+        onError={() => {
+          if (retryCount === 0 && baseSrc && !baseSrc.startsWith('data:') && !baseSrc.startsWith('blob:')) {
+            setRetryCount(1);
+            return;
+          }
+          setErrored(true);
+        }}
         className={`${className} transition-opacity duration-150 ${loaded ? 'opacity-100' : 'opacity-0'}`}
       />
     </>
@@ -737,6 +799,8 @@ export const ProductCard: React.FC<{
           alt={product.name}
           fallbackLabel={product.name}
           priority={priority}
+          optimizeWidth={480}
+          optimizeQuality={76}
           sizes="(max-width: 768px) 48vw, (max-width: 1200px) 33vw, 20vw"
           className="w-full h-full object-contain transition-transform duration-300 ease-out md:group-hover:scale-105"
         />

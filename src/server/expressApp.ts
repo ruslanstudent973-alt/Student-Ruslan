@@ -22,6 +22,17 @@ import {
   recordAuthorizedLogin,
   recordFailedAuthAttempt
 } from "../lib/securityEngine";
+import {
+  buildClearSessionCookieHeader,
+  buildSessionCookieHeader,
+  createUserSession,
+  isHttpsFromHeaders,
+  isSafeCookieMutation,
+  readSessionTokenFromCookieHeader,
+  resolveUserSession,
+  revokeUserSession,
+  sanitizePublicUser
+} from "../lib/userSession";
 
 const existingEnvUri = (process.env.MONGODB_URI || "").trim();
 const existingGeminiKey = (process.env.GEMINI_API_KEY || "").trim();
@@ -33,9 +44,26 @@ if (existingGeminiKey && !(process.env.GEMINI_API_KEY || "").trim()) {
 }
 
 const app = express();
+app.set("trust proxy", 1);
 
-// Middleware (50mb limit to support base64 product images, banners, avatars & payment receipts)
-app.use(cors());
+// Same-origin credentials-safe CORS (never emits wildcard * on cookie-authenticated endpoints)
+app.use(
+  cors((req, callback) => {
+    const origin = String(req.headers.origin || "").trim();
+    if (!origin) return callback(null, { origin: false });
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      const hostCandidates = [
+        String(req.headers["x-forwarded-host"] || "").split(",")[0].trim().toLowerCase(),
+        String(req.headers.host || "").split(",")[0].trim().toLowerCase()
+      ].filter(Boolean);
+      const allowed = hostCandidates.includes(originHost);
+      return callback(null, { origin: allowed, credentials: allowed });
+    } catch {
+      return callback(null, { origin: false });
+    }
+  })
+);
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
@@ -526,7 +554,67 @@ function mongoStripLargeDataUriArrayExpr(fieldPath: string) {
   };
 }
 
-function sendMediaValue(res: any, value: unknown) {
+interface CachedMediaEntry {
+  buf: Buffer;
+  mime: string;
+  etag: string;
+}
+
+const MAX_MEDIA_CACHE_ENTRIES = 180;
+const MAX_MEDIA_CACHE_BYTES = 48 * 1024 * 1024;
+const mediaLruCache = new Map<string, CachedMediaEntry>();
+let mediaCacheTotalBytes = 0;
+
+function getCachedMedia(key: string): CachedMediaEntry | undefined {
+  const existing = mediaLruCache.get(key);
+  if (!existing) return undefined;
+  // Refresh recency (Map preserves insertion order)
+  mediaLruCache.delete(key);
+  mediaLruCache.set(key, existing);
+  return existing;
+}
+
+function setCachedMedia(key: string, entry: CachedMediaEntry): void {
+  if (entry.buf.length > 6 * 1024 * 1024) return;
+  const prev = mediaLruCache.get(key);
+  if (prev) {
+    mediaCacheTotalBytes -= prev.buf.length;
+    mediaLruCache.delete(key);
+  }
+  while (
+    mediaLruCache.size >= MAX_MEDIA_CACHE_ENTRIES ||
+    mediaCacheTotalBytes + entry.buf.length > MAX_MEDIA_CACHE_BYTES
+  ) {
+    const oldestKey = mediaLruCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = mediaLruCache.get(oldestKey);
+    if (oldest) mediaCacheTotalBytes -= oldest.buf.length;
+    mediaLruCache.delete(oldestKey);
+  }
+  mediaLruCache.set(key, entry);
+  mediaCacheTotalBytes += entry.buf.length;
+}
+
+const inFlightMediaMap = new Map<string, Promise<CachedMediaEntry | null>>();
+
+let cachedSharpPromise: Promise<any> | null = null;
+function loadSharpLazy(): Promise<any> {
+  if (!cachedSharpPromise) {
+    cachedSharpPromise = import("sharp").then((m) => m.default || m).catch(() => null);
+  }
+  return cachedSharpPromise;
+}
+
+const MUTABLE_MEDIA_CACHE_CONTROL = "public, max-age=3600, stale-while-revalidate=604800";
+
+function parseStrictMediaIndex(raw: unknown): number | null {
+  const clean = String(raw ?? "").split("?")[0].trim();
+  if (!/^\d+$/.test(clean)) return null;
+  const idx = Number(clean);
+  return Number.isSafeInteger(idx) && idx >= 0 && idx < 200 ? idx : null;
+}
+
+async function sendMediaValue(res: any, value: unknown, req?: any) {
   if (!value || typeof value !== "string") {
     return res.status(404).end();
   }
@@ -537,12 +625,94 @@ function sendMediaValue(res: any, value: unknown) {
   if (!match) {
     return res.status(404).end();
   }
-  const mime = match[1] || "application/octet-stream";
-  const buf = Buffer.from(match[2], "base64");
-  res.setHeader("Content-Type", mime);
-  res.setHeader("Content-Length", String(buf.length));
-  res.setHeader("Cache-Control", "public, max-age=86400");
-  return res.status(200).send(buf);
+
+  const rawMime = (match[1] || "application/octet-stream").toLowerCase().trim();
+  const isResizableImage =
+    rawMime.startsWith("image/") &&
+    rawMime !== "image/gif" &&
+    rawMime !== "image/svg+xml";
+
+  const rawW = req?.query?.w ? Number(req.query.w) : 0;
+  const rawQ = req?.query?.q ? Number(req.query.q) : 0;
+  const targetW =
+    isResizableImage && Number.isFinite(rawW) && rawW > 0
+      ? Math.min(1600, Math.max(80, Math.round(rawW)))
+      : 0;
+  const targetQ =
+    isResizableImage && Number.isFinite(rawQ) && rawQ > 0
+      ? Math.min(92, Math.max(40, Math.round(rawQ)))
+      : 78;
+
+  const digest = crypto
+    .createHash("sha1")
+    .update(value.length > 4096 ? value.slice(0, 2048) + value.slice(-2048) + String(value.length) : value)
+    .digest("hex")
+    .slice(0, 16);
+  const cacheKey = `${digest}:w${targetW}:q${targetQ}`;
+  const etag = `"${cacheKey}"`;
+
+  const ifNoneMatch = req?.headers?.["if-none-match"];
+  if (ifNoneMatch && ifNoneMatch === etag) {
+    res.setHeader("ETag", etag);
+    res.setHeader("Cache-Control", MUTABLE_MEDIA_CACHE_CONTROL);
+    return res.status(304).end();
+  }
+
+  const cached = getCachedMedia(cacheKey);
+  if (cached) {
+    res.setHeader("Content-Type", cached.mime);
+    res.setHeader("Content-Length", String(cached.buf.length));
+    res.setHeader("ETag", cached.etag);
+    res.setHeader("Cache-Control", MUTABLE_MEDIA_CACHE_CONTROL);
+    return res.status(200).send(cached.buf);
+  }
+
+  // Deduplicate concurrent resize/decode requests for the exact same image+size
+  let pending = inFlightMediaMap.get(cacheKey);
+  if (!pending) {
+    pending = (async (): Promise<CachedMediaEntry | null> => {
+      try {
+        let buf = Buffer.from(match[2], "base64");
+        let mime = rawMime;
+
+        if (isResizableImage && targetW > 0) {
+          const sharpFn = await loadSharpLazy();
+          if (sharpFn) {
+            try {
+              buf = await sharpFn(buf)
+                .rotate()
+                .resize({ width: targetW, withoutEnlargement: true })
+                .webp({ quality: targetQ })
+                .toBuffer();
+              mime = "image/webp";
+            } catch {
+              // Fallback to raw decoded buffer if image processing fails
+            }
+          }
+        }
+
+        const entry: CachedMediaEntry = { buf, mime, etag };
+        setCachedMedia(cacheKey, entry);
+        return entry;
+      } catch {
+        return null;
+      } finally {
+        inFlightMediaMap.delete(cacheKey);
+      }
+    })();
+    inFlightMediaMap.set(cacheKey, pending);
+  }
+
+  const entry = await pending;
+  if (!entry) {
+    return res.status(500).end();
+  }
+
+  res.setHeader("Content-Type", entry.mime);
+  res.setHeader("Content-Length", String(entry.buf.length));
+  res.setHeader("ETag", entry.etag);
+  res.setHeader("Cache-Control", MUTABLE_MEDIA_CACHE_CONTROL);
+  return res.status(200).send(entry.buf);
 }
 
 async function loadAllDataFromDb(db: Db) {
@@ -579,7 +749,7 @@ async function loadAllDataFromDb(db: Db) {
       .collection("users")
       .aggregate([
         { $addFields: { avatar: mongoStripLargeDataUriExpr("$avatar") } },
-        { $project: { _id: 0 } }
+        { $project: { _id: 0, password: 0, __v: 0 } }
       ])
       .toArray(),
     db
@@ -863,13 +1033,14 @@ router.use((req, _res, next) => {
 // Binary media streaming routes so /api/data stays tiny (< 50 KB) instead of 25+ MB
 router.get("/media/product/:productId/:index", async (req, res) => {
   try {
+    const idx = parseStrictMediaIndex(req.params.index);
+    if (idx === null) return res.status(404).end();
     const db = await requireDb();
     const prod = await db.collection("products").findOne(
       { id: req.params.productId },
       { projection: { images: 1 } }
     );
-    const idx = Number(req.params.index) || 0;
-    return sendMediaValue(res, Array.isArray(prod?.images) ? prod.images[idx] : null);
+    return await sendMediaValue(res, Array.isArray(prod?.images) ? prod.images[idx] : null, req);
   } catch {
     return res.status(500).end();
   }
@@ -877,13 +1048,14 @@ router.get("/media/product/:productId/:index", async (req, res) => {
 
 router.get("/media/product-video/:productId/:index", async (req, res) => {
   try {
+    const idx = parseStrictMediaIndex(req.params.index);
+    if (idx === null) return res.status(404).end();
     const db = await requireDb();
     const prod = await db.collection("products").findOne(
       { id: req.params.productId },
       { projection: { videos: 1 } }
     );
-    const idx = Number(req.params.index) || 0;
-    return sendMediaValue(res, Array.isArray(prod?.videos) ? prod.videos[idx] : null);
+    return await sendMediaValue(res, Array.isArray(prod?.videos) ? prod.videos[idx] : null, req);
   } catch {
     return res.status(500).end();
   }
@@ -891,14 +1063,15 @@ router.get("/media/product-video/:productId/:index", async (req, res) => {
 
 router.get("/media/product-color/:productId/:index", async (req, res) => {
   try {
+    const idx = parseStrictMediaIndex(req.params.index);
+    if (idx === null) return res.status(404).end();
     const db = await requireDb();
     const prod = await db.collection("products").findOne(
       { id: req.params.productId },
       { projection: { colorVariants: 1 } }
     );
-    const idx = Number(req.params.index) || 0;
     const item = Array.isArray(prod?.colorVariants) ? prod.colorVariants[idx] : null;
-    return sendMediaValue(res, item?.imageUrl || null);
+    return await sendMediaValue(res, item?.imageUrl || null, req);
   } catch {
     return res.status(500).end();
   }
@@ -912,7 +1085,7 @@ router.get("/media/user/:userId/avatar", async (req, res) => {
       { $or: [{ telegramId: uid }, { phoneNumber: uid }] },
       { projection: { avatar: 1 } }
     );
-    return sendMediaValue(res, user?.avatar);
+    return await sendMediaValue(res, user?.avatar, req);
   } catch {
     return res.status(500).end();
   }
@@ -925,7 +1098,7 @@ router.get("/media/order/:orderId/receipt", async (req, res) => {
       { id: req.params.orderId },
       { projection: { receiptImage: 1 } }
     );
-    return sendMediaValue(res, order?.receiptImage);
+    return await sendMediaValue(res, order?.receiptImage, req);
   } catch {
     return res.status(500).end();
   }
@@ -938,7 +1111,7 @@ router.get("/media/order/:orderId/cargo-receipt", async (req, res) => {
       { id: req.params.orderId },
       { projection: { cargoReceiptUrl: 1 } }
     );
-    return sendMediaValue(res, order?.cargoReceiptUrl);
+    return await sendMediaValue(res, order?.cargoReceiptUrl, req);
   } catch {
     return res.status(500).end();
   }
@@ -951,7 +1124,7 @@ router.get("/media/banner/:bannerId", async (req, res) => {
       { id: req.params.bannerId },
       { projection: { image: 1 } }
     );
-    return sendMediaValue(res, banner?.image);
+    return await sendMediaValue(res, banner?.image, req);
   } catch {
     return res.status(500).end();
   }
@@ -964,7 +1137,7 @@ router.get("/media/partnership/:id/receipt", async (req, res) => {
       { id: req.params.id },
       { projection: { receiptImage: 1 } }
     );
-    return sendMediaValue(res, pt?.receiptImage);
+    return await sendMediaValue(res, pt?.receiptImage, req);
   } catch {
     return res.status(500).end();
   }
@@ -977,7 +1150,7 @@ router.get("/media/vip-request/:id/receipt", async (req, res) => {
       { id: req.params.id },
       { projection: { receiptImage: 1 } }
     );
-    return sendMediaValue(res, vr?.receiptImage);
+    return await sendMediaValue(res, vr?.receiptImage, req);
   } catch {
     return res.status(500).end();
   }
@@ -990,7 +1163,7 @@ router.get("/media/custom-request/:id", async (req, res) => {
       { id: req.params.id },
       { projection: { imageUrl: 1 } }
     );
-    return sendMediaValue(res, cr?.imageUrl);
+    return await sendMediaValue(res, cr?.imageUrl, req);
   } catch {
     return res.status(500).end();
   }
@@ -1003,7 +1176,7 @@ router.get("/media/video/:id/poster", async (req, res) => {
       { id: req.params.id },
       { projection: { posterImage: 1 } }
     );
-    return sendMediaValue(res, pv?.posterImage);
+    return await sendMediaValue(res, pv?.posterImage, req);
   } catch {
     return res.status(500).end();
   }
@@ -1040,7 +1213,7 @@ router.get("/health", async (req, res) => {
 // Get all site data strictly from MongoDB
 router.get("/data", async (req, res) => {
   try {
-    res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=300");
+    res.setHeader("Cache-Control", "private, no-store, max-age=0");
     const now = Date.now();
     if (cachedDataPayload && cachedDataPayload.expiresAt > now) {
       return res.json(cachedDataPayload.data);
@@ -1135,24 +1308,17 @@ router.post("/users", async (req, res) => {
           avatar: preservedAvatar !== undefined ? preservedAvatar : existing.avatar,
           telegramId: existing.telegramId || rawTelegramId || userKey,
           phoneNumber: normalizedPhone,
+          // Financial, privilege, and VIP fields are strictly server-authoritative
           isAdmin: Boolean(existing.isAdmin),
-          referralBalance:
-            typeof rawUser.referralBalance === "number" && rawUser.referralBalance > (existing.referralBalance || 0)
-              ? rawUser.referralBalance
-              : existing.referralBalance || 0,
-          invitedCount:
-            typeof rawUser.invitedCount === "number" && rawUser.invitedCount > (existing.invitedCount || 0)
-              ? rawUser.invitedCount
-              : existing.invitedCount || 0,
-          vipTier: existing.vipTier || rawUser.vipTier || "NONE",
-          totalSpent: typeof existing.totalSpent === "number" ? existing.totalSpent : Number(rawUser.totalSpent) || 0,
-          cashbackBalance:
-            typeof existing.cashbackBalance === "number"
-              ? existing.cashbackBalance
-              : Number(rawUser.cashbackBalance) || 0,
-          isSubscribedVip: Boolean(existing.isSubscribedVip ?? rawUser.isSubscribedVip ?? false),
-          vipExpiresAt: existing.vipExpiresAt ?? rawUser.vipExpiresAt ?? null,
-          createdAt: existing.createdAt || rawUser.createdAt || Date.now()
+          referralBalance: typeof existing.referralBalance === "number" ? existing.referralBalance : 0,
+          invitedCount: typeof existing.invitedCount === "number" ? existing.invitedCount : 0,
+          vipTier: existing.vipTier || "NONE",
+          totalSpent: typeof existing.totalSpent === "number" ? existing.totalSpent : 0,
+          cashbackBalance: typeof existing.cashbackBalance === "number" ? existing.cashbackBalance : 0,
+          discountPoints: typeof existing.discountPoints === "number" ? existing.discountPoints : 0,
+          isSubscribedVip: Boolean(existing.isSubscribedVip ?? false),
+          vipExpiresAt: existing.vipExpiresAt ?? null,
+          createdAt: existing.createdAt || Date.now()
         }
       : {
           ...rawUser,
@@ -1160,12 +1326,15 @@ router.post("/users", async (req, res) => {
           telegramId: rawTelegramId || normalizedPhone || userKey,
           phoneNumber: normalizedPhone,
           isAdmin: false,
-          vipTier: rawUser.vipTier || "NONE",
-          totalSpent: Number(rawUser.totalSpent) || 0,
-          cashbackBalance: Number(rawUser.cashbackBalance) || 0,
-          isSubscribedVip: Boolean(rawUser.isSubscribedVip || false),
-          vipExpiresAt: rawUser.vipExpiresAt || null,
-          createdAt: rawUser.createdAt || Date.now()
+          referralBalance: 0,
+          invitedCount: 0,
+          vipTier: "NONE",
+          totalSpent: 0,
+          cashbackBalance: 0,
+          discountPoints: 0,
+          isSubscribedVip: false,
+          vipExpiresAt: null,
+          createdAt: Date.now()
         };
 
     if (existingDoc?._id) {
@@ -1363,13 +1532,12 @@ router.post("/products", async (req, res) => {
 
     const existingProd = await db.collection("products").findOne({ id: newProduct.id });
 
-    // Preserve existing MongoDB base64 images/videos if client sent back /api/media/... references
+    // Preserve existing MongoDB base64 images/videos if client sent back /api/media/... references (including ?w=&q= params)
     if (existingProd && Array.isArray(newProduct.images)) {
       newProduct.images = newProduct.images.map((img: any) => {
         if (typeof img === "string" && img.startsWith("/api/media/product/")) {
-          const idxStr = img.split("/").pop();
-          const idx = Number(idxStr);
-          if (!Number.isNaN(idx) && Array.isArray(existingProd.images) && existingProd.images[idx]) {
+          const idx = parseStrictMediaIndex(img.split("/").pop());
+          if (idx !== null && Array.isArray(existingProd.images) && existingProd.images[idx]) {
             return existingProd.images[idx];
           }
         }
@@ -1379,9 +1547,8 @@ router.post("/products", async (req, res) => {
     if (existingProd && Array.isArray(newProduct.videos)) {
       newProduct.videos = newProduct.videos.map((vid: any) => {
         if (typeof vid === "string" && vid.startsWith("/api/media/product-video/")) {
-          const idxStr = vid.split("/").pop();
-          const idx = Number(idxStr);
-          if (!Number.isNaN(idx) && Array.isArray(existingProd.videos) && existingProd.videos[idx]) {
+          const idx = parseStrictMediaIndex(vid.split("/").pop());
+          if (idx !== null && Array.isArray(existingProd.videos) && existingProd.videos[idx]) {
             return existingProd.videos[idx];
           }
         }
@@ -1395,10 +1562,9 @@ router.post("/products", async (req, res) => {
           typeof cv.imageUrl === "string" &&
           cv.imageUrl.startsWith("/api/media/product-color/")
         ) {
-          const idxStr = cv.imageUrl.split("/").pop();
-          const idx = Number(idxStr);
+          const idx = parseStrictMediaIndex(cv.imageUrl.split("/").pop());
           if (
-            !Number.isNaN(idx) &&
+            idx !== null &&
             Array.isArray(existingProd.colorVariants) &&
             existingProd.colorVariants[idx]?.imageUrl
           ) {
@@ -1556,7 +1722,13 @@ router.post("/banners", async (req, res) => {
         const id = String(b.id || `ban-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
         let image = b.image;
         if (typeof image === "string" && image.startsWith("/api/media/banner/")) {
-          const refId = decodeURIComponent(image.slice("/api/media/banner/".length));
+          const rawRefId = image.slice("/api/media/banner/".length).split("?")[0];
+          let refId = rawRefId;
+          try {
+            refId = decodeURIComponent(rawRefId);
+          } catch {
+            // keep rawRefId
+          }
           const prev = existingById.get(refId) || existingById.get(id);
           if (prev?.image) {
             image = prev.image;
@@ -2735,13 +2907,78 @@ function sanitizeDeviceForClient(doc: any) {
   };
 }
 
+// GET /api/auth/me — lightweight, uncached server session verification for Ctrl+F5 persistence
+router.get("/auth/me", async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store, max-age=0");
+  try {
+    const rawToken = readSessionTokenFromCookieHeader(req.headers.cookie);
+    if (!rawToken) {
+      return res.json({ authenticated: false, user: null });
+    }
+    const db = await requireDb();
+    const result = await resolveUserSession(db, rawToken);
+    const isHttps = isHttpsFromHeaders(
+      (h) => {
+        const val = req.headers[h.toLowerCase()];
+        return Array.isArray(val) ? val[0] : val;
+      },
+      req.protocol
+    );
+    if (result.status === "invalid") {
+      res.setHeader("Set-Cookie", buildClearSessionCookieHeader(isHttps));
+      return res.status(401).json({
+        authenticated: false,
+        user: null,
+        code: "SESSION_EXPIRED"
+      });
+    }
+    if (result.status === "missing" || !result.user) {
+      return res.json({ authenticated: false, user: null });
+    }
+    if (result.shouldRefreshCookie) {
+      res.setHeader("Set-Cookie", buildSessionCookieHeader(rawToken, { isHttps }));
+    }
+    return res.json({ authenticated: true, user: result.user });
+  } catch (e: any) {
+    return res.status(503).json({
+      error: "Sessiyani vaqtincha tekshirib bo'lmadi",
+      message: e?.message
+    });
+  }
+});
+
+// POST /api/auth/logout — revoke server session and clear HttpOnly cookie
+router.post("/auth/logout", async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store, max-age=0");
+  const getHeader = (h: string) => {
+    const val = req.headers[h.toLowerCase()];
+    return Array.isArray(val) ? val[0] : val;
+  };
+  if (!isSafeCookieMutation(getHeader)) {
+    return res.status(403).json({ error: "Ruxsat etilmagan so'rov manbasi" });
+  }
+  const isHttps = isHttpsFromHeaders(getHeader, req.protocol);
+  try {
+    const rawToken = readSessionTokenFromCookieHeader(req.headers.cookie);
+    if (rawToken) {
+      const db = await requireDb();
+      await revokeUserSession(db, rawToken);
+    }
+  } catch {
+    // Still clear cookie even if DB cleanup momentarily fails
+  }
+  res.setHeader("Set-Cookie", buildClearSessionCookieHeader(isHttps));
+  return res.json({ success: true });
+});
+
 // POST /api/auth/login — returning client login by phone number
 router.post("/auth/login", async (req, res) => {
   try {
-    const clientCtx = extractClientContextFromHeaders((h) => {
+    const getHeader = (h: string) => {
       const val = req.headers[h.toLowerCase()];
       return Array.isArray(val) ? val[0] : val;
-    });
+    };
+    const clientCtx = extractClientContextFromHeaders(getHeader);
     const { phoneNumber, deviceToken } = req.body || {};
     const variants = buildPhoneMatchVariants(phoneNumber);
     if (variants.length === 0) {
@@ -2751,7 +2988,7 @@ router.post("/auth/login", async (req, res) => {
     const db = await requireDb();
     const existing = await db.collection("users").findOne(
       { $or: [{ phoneNumber: { $in: variants } }, { telegramId: { $in: variants } }] },
-      { projection: { _id: 0 } }
+      { projection: { _id: 0, password: 0, __v: 0 } }
     );
 
     if (!existing) {
@@ -2779,15 +3016,35 @@ router.post("/auth/login", async (req, res) => {
       }
     }
 
+    const safeUser = sanitizePublicUser(existing) || existing;
+    const session = await createUserSession(
+      db,
+      {
+        telegramId: safeUser.telegramId,
+        phoneNumber: safeUser.phoneNumber,
+        email: safeUser.email,
+        isAdmin: Boolean(safeUser.isAdmin)
+      },
+      existing.isAdmin ? String(deviceToken || "") : undefined
+    );
+    cachedDataPayload = null;
+    res.setHeader(
+      "Set-Cookie",
+      buildSessionCookieHeader(session.token, {
+        isHttps: isHttpsFromHeaders(getHeader, req.protocol)
+      })
+    );
+    res.setHeader("Cache-Control", "private, no-store, max-age=0");
+
     void recordAuthorizedLogin({
       ctx: clientCtx,
       path: "/api/auth/login",
-      username: existing.username || "Foydalanuvchi",
-      phoneNumber: existing.phoneNumber,
-      isAdmin: Boolean(existing.isAdmin)
+      username: safeUser.username || "Foydalanuvchi",
+      phoneNumber: safeUser.phoneNumber,
+      isAdmin: Boolean(safeUser.isAdmin)
     });
 
-    res.json({ success: true, user: existing });
+    res.json({ success: true, user: safeUser });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
@@ -2843,18 +3100,34 @@ router.post("/auth/register", async (req, res) => {
     };
 
     await db.collection("users").insertOne({ ...newUser });
-    const regCtx = extractClientContextFromHeaders((h) => {
+    const getHeader = (h: string) => {
       const val = req.headers[h.toLowerCase()];
       return Array.isArray(val) ? val[0] : val;
+    };
+    const safeUser = sanitizePublicUser(newUser) || newUser;
+    const session = await createUserSession(db, {
+      telegramId: safeUser.telegramId,
+      phoneNumber: safeUser.phoneNumber,
+      isAdmin: false
     });
+    cachedDataPayload = null;
+    res.setHeader(
+      "Set-Cookie",
+      buildSessionCookieHeader(session.token, {
+        isHttps: isHttpsFromHeaders(getHeader, req.protocol)
+      })
+    );
+    res.setHeader("Cache-Control", "private, no-store, max-age=0");
+
+    const regCtx = extractClientContextFromHeaders(getHeader);
     void recordAuthorizedLogin({
       ctx: regCtx,
       path: "/api/auth/register",
-      username: newUser.username,
-      phoneNumber: newUser.phoneNumber,
+      username: safeUser.username,
+      phoneNumber: safeUser.phoneNumber,
       isAdmin: false
     });
-    res.json({ success: true, user: newUser });
+    res.json({ success: true, user: safeUser });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
@@ -3100,16 +3373,40 @@ router.post("/admin-access/login", async (req, res) => {
       { $set: { lastUsedAt: new Date().toISOString() } }
     );
 
+    const safeAdminUser: Record<string, any> = sanitizePublicUser(adminUser) || adminUser;
+    const session = await createUserSession(
+      db,
+      {
+        telegramId: safeAdminUser.telegramId,
+        phoneNumber: safeAdminUser.phoneNumber,
+        email: safeAdminUser.email,
+        isAdmin: true
+      },
+      String(deviceToken || "")
+    );
+    cachedDataPayload = null;
+    const getHeader = (h: string) => {
+      const val = req.headers[h.toLowerCase()];
+      return Array.isArray(val) ? val[0] : val;
+    };
+    res.setHeader(
+      "Set-Cookie",
+      buildSessionCookieHeader(session.token, {
+        isHttps: isHttpsFromHeaders(getHeader, req.protocol)
+      })
+    );
+    res.setHeader("Cache-Control", "private, no-store, max-age=0");
+
     void recordAuthorizedLogin({
       ctx: clientCtx,
       path: "/api/admin-access/login",
-      username: adminUser.username,
-      phoneNumber: adminUser.phoneNumber,
+      username: safeAdminUser.username,
+      phoneNumber: safeAdminUser.phoneNumber,
       isAdmin: true,
       deviceLabel: activeDevice.label
     });
 
-    res.json({ success: true, user: adminUser });
+    res.json({ success: true, user: safeAdminUser });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }

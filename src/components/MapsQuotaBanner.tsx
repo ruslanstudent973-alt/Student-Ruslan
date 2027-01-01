@@ -31,19 +31,9 @@ export const MapsQuotaBanner: React.FC = () => {
       }
     };
 
-    const origError = console.error;
-    console.error = (...args: unknown[]) => {
-      origError.apply(console, args);
-      const msg = args.map((a) => String(a)).join(" ");
-      if (msg.includes("OverQuotaMapError") || msg.includes("QuotaExceededError")) {
-        onQuotaExceeded();
-      }
-    };
-
     return () => {
       window.removeEventListener("gmp-quota-exceeded", onQuotaExceeded);
       (window as any).gm_authFailure = prevAuthFailure;
-      console.error = origError;
     };
   }, []);
 

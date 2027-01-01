@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import "../index.css";
 import { ServiceWorkerRegistrar } from "@/components/ServiceWorkerRegistrar";
 import { MapsQuotaBanner } from "@/components/MapsQuotaBanner";
+import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 
 export const metadata: Metadata = {
   title: "YUYU Shop — Xitoydan Tovar Keltirish",
@@ -58,7 +59,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       >
         <ServiceWorkerRegistrar />
         <MapsQuotaBanner />
-        {children}
+        <AppErrorBoundary>{children}</AppErrorBoundary>
       </body>
     </html>
   );

@@ -415,6 +415,8 @@ export const TayyorBozorStorefront: React.FC<TayyorBozorStorefrontProps> = ({
                         src={currentImg}
                         alt={item.title}
                         fallbackLabel={item.title}
+                        optimizeWidth={560}
+                        optimizeQuality={76}
                         className="w-full h-full object-cover transition-transform duration-500 hover:scale-105"
                       />
                       <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/65 via-black/25 to-transparent pointer-events-none" />
@@ -453,7 +455,7 @@ export const TayyorBozorStorefront: React.FC<TayyorBozorStorefrontProps> = ({
                                 : 'border-transparent opacity-65 hover:opacity-100'
                             }`}
                           >
-                            <SafeImage src={imgUrl} alt={`${item.title} ${idx + 1}`} className="w-full h-full object-cover" />
+                            <SafeImage src={imgUrl} alt={`${item.title} ${idx + 1}`} optimizeWidth={120} optimizeQuality={70} className="w-full h-full object-cover" />
                           </button>
                         ))}
                       </div>
@@ -564,6 +566,8 @@ export const TayyorBozorStorefront: React.FC<TayyorBozorStorefrontProps> = ({
                 <SafeImage
                   src={buyingListing.images?.[0]}
                   alt={buyingListing.title}
+                  optimizeWidth={180}
+                  optimizeQuality={74}
                   className="w-16 h-16 rounded-xl object-cover shrink-0"
                 />
                 <div className="min-w-0 space-y-0.5">

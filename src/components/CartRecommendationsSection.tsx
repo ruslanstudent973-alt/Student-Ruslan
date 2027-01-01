@@ -137,6 +137,8 @@ export const CartRecommendationsSection: React.FC<CartRecommendationsSectionProp
                     src={product.images?.[0]}
                     alt={product.name}
                     fallbackLabel={product.name}
+                    optimizeWidth={420}
+                    optimizeQuality={74}
                     className="w-full h-full object-contain transition-transform duration-300 ease-out group-hover:scale-105"
                   />
                   {product.isVipOnly && (

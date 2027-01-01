@@ -48,77 +48,99 @@ export function readFileAsDataUrl(file: File | Blob): Promise<string> {
   });
 }
 
+export async function compressImageToBlob(
+  file: File,
+  maxDim = 1000,
+  quality = 0.76
+): Promise<{ blob: Blob; mimeType: string }> {
+  if (
+    typeof document === 'undefined' ||
+    !file.type.startsWith('image/') ||
+    file.type === 'image/gif' ||
+    file.type === 'image/svg+xml'
+  ) {
+    return { blob: file, mimeType: file.type || 'image/jpeg' };
+  }
+
+  // Already a tiny WebP image — skip canvas decode/encode overhead
+  if (file.type === 'image/webp' && file.size <= 120 * 1024) {
+    return { blob: file, mimeType: 'image/webp' };
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image decode failed'));
+      el.src = objectUrl;
+    });
+
+    let width = img.naturalWidth || img.width;
+    let height = img.naturalHeight || img.height;
+    if (width > maxDim || height > maxDim) {
+      const ratio = Math.min(maxDim / width, maxDim / height);
+      width = Math.max(1, Math.round(width * ratio));
+      height = Math.max(1, Math.round(height * ratio));
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return { blob: file, mimeType: file.type || 'image/jpeg' };
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const encodeBlob = (mime: string) =>
+      new Promise<Blob | null>((resolve) => {
+        try {
+          canvas.toBlob((b) => resolve(b), mime, quality);
+        } catch {
+          resolve(null);
+        }
+      });
+
+    // Single-pass WebP encode with automatic JPEG fallback
+    let targetMime = 'image/webp';
+    let blob = await encodeBlob(targetMime);
+    if (!blob || blob.type !== 'image/webp') {
+      targetMime = 'image/jpeg';
+      blob = await encodeBlob(targetMime);
+    }
+
+    if (!blob || blob.size <= 0) {
+      return { blob: file, mimeType: file.type || 'image/jpeg' };
+    }
+    if (blob.size >= file.size && file.size <= 180 * 1024) {
+      return { blob: file, mimeType: file.type || targetMime };
+    }
+    return { blob, mimeType: blob.type || targetMime };
+  } catch {
+    return { blob: file, mimeType: file.type || 'image/jpeg' };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export async function compressImageToBlobAndDataUrl(
   file: File,
   maxDim = 1000,
-  quality = 0.78
+  quality = 0.76
 ): Promise<{ blob: Blob; dataUrl: string; mimeType: string }> {
-  const originalDataUrl = await readFileAsDataUrl(file);
-  if (typeof document === 'undefined' || !file.type.startsWith('image/') || file.type === 'image/gif') {
-    return { blob: file, dataUrl: originalDataUrl, mimeType: file.type || 'image/jpeg' };
-  }
-
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onerror = () =>
-      resolve({ blob: file, dataUrl: originalDataUrl, mimeType: file.type || 'image/jpeg' });
-    img.onload = () => {
-      let { width, height } = img;
-      if (width > maxDim || height > maxDim) {
-        const ratio = Math.min(maxDim / width, maxDim / height);
-        width = Math.max(1, Math.round(width * ratio));
-        height = Math.max(1, Math.round(height * ratio));
-      }
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve({ blob: file, dataUrl: originalDataUrl, mimeType: file.type || 'image/jpeg' });
-          return;
-        }
-        ctx.drawImage(img, 0, 0, width, height);
-
-        // Prefer modern WebP encoding (~75-78% quality, <150 KB at 1000px) with automatic JPEG fallback
-        let targetMime = 'image/webp';
-        let compressedDataUrl = canvas.toDataURL(targetMime, quality);
-        if (!compressedDataUrl.startsWith('data:image/webp')) {
-          targetMime = 'image/jpeg';
-          compressedDataUrl = canvas.toDataURL(targetMime, quality);
-        }
-
-        if (compressedDataUrl.length >= originalDataUrl.length && file.size <= 150 * 1024) {
-          resolve({ blob: file, dataUrl: originalDataUrl, mimeType: file.type || targetMime });
-          return;
-        }
-        canvas.toBlob(
-          (blob) => {
-            if (blob && blob.size > 0) {
-              resolve({ blob, dataUrl: compressedDataUrl, mimeType: targetMime });
-            } else {
-              resolve({ blob: file, dataUrl: compressedDataUrl, mimeType: targetMime });
-            }
-          },
-          targetMime,
-          quality
-        );
-      } catch {
-        resolve({ blob: file, dataUrl: originalDataUrl, mimeType: file.type || 'image/jpeg' });
-      }
-    };
-    img.src = originalDataUrl;
-  });
+  const { blob, mimeType } = await compressImageToBlob(file, maxDim, quality);
+  const dataUrl = await readFileAsDataUrl(blob);
+  return { blob, dataUrl, mimeType };
 }
 
 /**
  * Smart media uploader for Next.js + Vercel + Cloudflare R2:
- * 1. Automatically resizes images to max 1000px and converts to WebP (quality ~0.78) so uploads stay under 150 KB.
+ * 1. Single-pass resizes images to max 1000px and converts to WebP (quality ~0.76).
  * 2. If Cloudflare R2 is configured on the server:
  *    - Files <= 3.8 MB upload via POST /api/r2/upload (FormData)
  *    - Larger files (e.g. videos) upload directly to R2 via POST /api/r2/presign + PUT
- * 3. If Cloudflare R2 is not configured yet (or unavailable), seamlessly falls back
- *    to a compressed Data URL so existing flows never break.
+ * 3. Only converts to Base64 Data URL when R2 is unavailable or fails, avoiding double work.
  */
 export async function uploadMediaSmart(
   file: File,
@@ -131,17 +153,15 @@ export async function uploadMediaSmart(
   const isImage = file.type.startsWith('image/');
   let uploadBlob: Blob = file;
   let uploadMime = file.type || (isImage ? 'image/webp' : 'application/octet-stream');
-  let fallbackDataUrl: string | null = null;
 
   if (isImage) {
-    const compressed = await compressImageToBlobAndDataUrl(
+    const compressed = await compressImageToBlob(
       file,
       options.maxDim ?? 1000,
-      options.quality ?? 0.78
+      options.quality ?? 0.76
     );
     uploadBlob = compressed.blob;
     uploadMime = compressed.mimeType;
-    fallbackDataUrl = compressed.dataUrl;
   }
 
   const r2Ready = await isR2AvailableOnServer();
@@ -198,9 +218,6 @@ export async function uploadMediaSmart(
     }
   }
 
-  if (fallbackDataUrl) {
-    return fallbackDataUrl;
-  }
   return readFileAsDataUrl(uploadBlob);
 }
 

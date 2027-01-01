@@ -40,6 +40,8 @@ export const RecentlyViewedShelf: React.FC<{
               <SafeImage
                 src={p.images?.[0] || ''}
                 alt={p.name}
+                optimizeWidth={320}
+                optimizeQuality={74}
                 className="w-full h-full object-contain"
               />
             </div>
@@ -86,6 +88,8 @@ export const FloatingCompareBar: React.FC<{
                   key={p.id}
                   src={p.images?.[0] || ''}
                   alt={p.name}
+                  optimizeWidth={96}
+                  optimizeQuality={70}
                   className="w-8 h-8 rounded-lg object-cover bg-white border border-slate-200 dark:border-slate-700 shrink-0"
                 />
               ))}
@@ -198,6 +202,8 @@ export const CompareModal: React.FC<{
                               <SafeImage
                                 src={p.images?.[0] || ''}
                                 alt={p.name}
+                                optimizeWidth={360}
+                                optimizeQuality={76}
                                 className="w-full h-full object-contain"
                               />
                             </button>

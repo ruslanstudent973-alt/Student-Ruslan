@@ -4,6 +4,7 @@ import { verifyNextAdminDevice } from "@/lib/adminAuth";
 import { enforceApiSecurity } from "@/lib/securityEngine";
 import UserModel from "@/models/User";
 import { isWithinUzbekistan, type SavedAddress } from "@/lib/distanceDelivery";
+import { lookupApproxDistanceKm } from "@/lib/uzbekistanRegions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,36 +18,66 @@ function buildUserQuery(userId: string) {
 
 function sanitizeAddressInput(raw: any): SavedAddress | null {
   if (!raw || typeof raw !== "object") return null;
-  const lat = Number(raw.lat);
-  const lng = Number(raw.lng);
-  if (!isWithinUzbekistan(lat, lng)) return null;
 
-  const formattedAddress = String(raw.formattedAddress || "").trim().slice(0, 300);
-  if (!formattedAddress) return null;
-
-  const label = String(raw.label || "Uy").trim().slice(0, 40) || "Uy";
   const region = String(raw.region || "").trim().slice(0, 100);
   const district = String(raw.district || "").trim().slice(0, 100);
   const landmark = String(raw.landmark || "").trim().slice(0, 200);
-  const distanceFromNavoiyKm = Math.max(0, Number(raw.distanceFromNavoiyKm) || 0);
+  const rawFormatted = String(raw.formattedAddress || "").trim().slice(0, 300);
+
+  const rawSource = raw.source === "map" ? "map" : "manual";
+  const hasLat = raw.lat !== undefined && raw.lat !== null && raw.lat !== "";
+  const hasLng = raw.lng !== undefined && raw.lng !== null && raw.lng !== "";
+  const latNum = hasLat ? Number(raw.lat) : NaN;
+  const lngNum = hasLng ? Number(raw.lng) : NaN;
+  const hasValidUzCoords = isWithinUzbekistan(latNum, lngNum);
+
+  if (rawSource === "map" && !hasValidUzCoords) {
+    return null;
+  }
+
+  const formattedAddress =
+    rawFormatted ||
+    [region, district].filter(Boolean).join(", ");
+  if (!formattedAddress) return null;
+
+  if (rawSource === "manual" && !region && !rawFormatted) {
+    return null;
+  }
+
+  const label = String(raw.label || "Uy").trim().slice(0, 40) || "Uy";
+  const providedDist = Number(raw.distanceFromNavoiyKm);
+  const approxFallback = lookupApproxDistanceKm(region, district);
+  const distanceFromNavoiyKm =
+    Number.isFinite(providedDist) && providedDist > 0
+      ? providedDist
+      : rawSource === "manual" && approxFallback > 0
+      ? approxFallback
+      : Math.max(0, Number.isFinite(providedDist) ? providedDist : 0);
+
   const id =
     typeof raw.id === "string" && raw.id.trim()
       ? raw.id.trim().slice(0, 80)
       : `addr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-  return {
+  const result: SavedAddress = {
     id,
     label,
     formattedAddress,
     region,
     district,
     landmark,
-    lat: Number(lat.toFixed(6)),
-    lng: Number(lng.toFixed(6)),
+    source: rawSource,
     distanceFromNavoiyKm: Number(distanceFromNavoiyKm.toFixed(1)),
     isDefault: Boolean(raw.isDefault),
     updatedAt: new Date().toISOString(),
   };
+
+  if (hasValidUzCoords) {
+    result.lat = Number(latNum.toFixed(6));
+    result.lng = Number(lngNum.toFixed(6));
+  }
+
+  return result;
 }
 
 export async function GET(request: NextRequest) {

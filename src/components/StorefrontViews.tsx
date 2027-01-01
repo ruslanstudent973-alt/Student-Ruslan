@@ -20,6 +20,7 @@ import { ProductAiAdvisor } from './AiAssistantViews';
 import { ProductBundlesShelf } from './FeatureBundlesSection';
 import { PhotoReviewsSection } from './PhotoReviewsSection';
 import { RecentlyViewedShelf } from './RecentlyViewedAndCompare';
+import { getOptimizedImageUrl, prefetchImageUrl } from '../lib/imageSpeed';
 
 export { AuthView } from './AuthView';
 
@@ -206,6 +207,8 @@ export const HomeView: React.FC<{
                 alt={activeBanner?.title || 'YUYU Shop vitrinasi'}
                 fallbackLabel="YUYU Shop"
                 priority
+                optimizeWidth={560}
+                optimizeQuality={78}
                 sizes="140px"
                 className="w-full h-full object-cover"
               />
@@ -313,6 +316,8 @@ export const HomeView: React.FC<{
                 alt={activeBanner?.title || 'YUYU Shop vitrinasi'}
                 fallbackLabel="YUYU Shop"
                 priority
+                optimizeWidth={1200}
+                optimizeQuality={82}
                 sizes="(max-width: 1024px) 100vw, 50vw"
                 className="w-full h-full object-cover lg:absolute lg:inset-0 transition-transform duration-700 hover:scale-105"
               />
@@ -1384,6 +1389,20 @@ export const DetailView: React.FC<{
   const isVideo = (url: string) => url?.includes('.mp4') || url?.startsWith('data:video');
   const activeHeroSrc = mediaItems[activeMedia] || selectedImage || selectableImages[0] || '';
 
+  // Prefetch adjacent gallery images so switching slides feels instant
+  useEffect(() => {
+    const candidates = [
+      mediaItems[activeMedia + 1],
+      mediaItems[activeMedia - 1],
+      mediaItems[activeMedia + 2],
+    ];
+    candidates.forEach((item) => {
+      if (item && !isVideo(item)) {
+        prefetchImageUrl(getOptimizedImageUrl(item, 1080, 82));
+      }
+    });
+  }, [activeMedia, mediaItems]);
+
   const handleSelectVariantImage = (imgUrl: string, imgIdx: number) => {
     playSound();
     setSelectedImage(imgUrl);
@@ -1574,7 +1593,9 @@ export const DetailView: React.FC<{
                       src={item}
                       alt={`${product.name} ${idx + 1}`}
                       fallbackLabel={product.name}
-                      priority={idx === 0}
+                      priority={idx <= 1}
+                      optimizeWidth={900}
+                      optimizeQuality={80}
                       sizes="100vw"
                       className="max-h-full max-w-full object-contain"
                     />
@@ -1587,33 +1608,34 @@ export const DetailView: React.FC<{
 
         {/* ================= DESKTOP GALLERY WITH THUMBNAILS (>= 768px) ================= */}
         <div className="hidden md:block lg:col-span-7 space-y-4">
-          <div className="aspect-[4/3] w-full yuyu-glass rounded-3xl border overflow-hidden flex items-center justify-center p-6">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activeHeroSrc}
-                initial={{ opacity: 0, scale: 0.96 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.96 }}
-                transition={{ duration: 0.22 }}
-                className="w-full h-full flex items-center justify-center"
-              >
-                {isVideo(activeHeroSrc) ? (
-                  <video
-                    src={activeHeroSrc}
-                    controls
-                    autoPlay
-                    className="max-h-full max-w-full rounded-2xl object-contain"
-                  />
-                ) : (
-                  <SafeImage
-                    src={activeHeroSrc}
-                    alt={product.name}
-                    fallbackLabel={product.name}
-                    className="max-h-full max-w-full object-contain"
-                  />
-                )}
-              </motion.div>
-            </AnimatePresence>
+          <div className="aspect-[4/3] w-full yuyu-glass rounded-3xl border overflow-hidden flex items-center justify-center p-6 relative">
+            <motion.div
+              key={activeHeroSrc}
+              initial={{ opacity: 0.72, scale: 0.985 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              className="w-full h-full flex items-center justify-center"
+            >
+              {isVideo(activeHeroSrc) ? (
+                <video
+                  src={activeHeroSrc}
+                  controls
+                  autoPlay
+                  className="max-h-full max-w-full rounded-2xl object-contain"
+                />
+              ) : (
+                <SafeImage
+                  src={activeHeroSrc}
+                  alt={product.name}
+                  fallbackLabel={product.name}
+                  priority={true}
+                  optimizeWidth={1080}
+                  optimizeQuality={82}
+                  sizes="(max-width: 1200px) 60vw, 55vw"
+                  className="max-h-full max-w-full object-contain"
+                />
+              )}
+            </motion.div>
           </div>
 
           {mediaItems.length > 1 && (
@@ -1647,6 +1669,9 @@ export const DetailView: React.FC<{
                       <SafeImage
                         src={item}
                         alt={`${product.name} ${idx + 1}`}
+                        optimizeWidth={180}
+                        optimizeQuality={72}
+                        sizes="80px"
                         className="w-full h-full object-cover"
                       />
                     )}
@@ -1777,6 +1802,8 @@ export const DetailView: React.FC<{
                       <SafeImage
                         src={imgUrl}
                         alt={`${product.name} #${idx + 1}`}
+                        optimizeWidth={160}
+                        optimizeQuality={72}
                         className="w-full h-full object-cover"
                       />
                       {isSelected && (
@@ -2006,6 +2033,8 @@ export const DetailView: React.FC<{
                 <SafeImage
                   src={selectedImage}
                   alt={product.name}
+                  optimizeWidth={120}
+                  optimizeQuality={70}
                   className="w-full h-full object-cover"
                 />
               </div>

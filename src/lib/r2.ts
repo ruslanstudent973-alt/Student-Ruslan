@@ -376,6 +376,18 @@ export async function compressImageBufferToWebp(
 
   try {
     const sharpModule = (await import("sharp")).default;
+    // Skip expensive re-encoding if client already sent a compact WebP within target bounds
+    if (cleanMime === "image/webp" && inputBuffer.byteLength <= 220 * 1024) {
+      const meta = await sharpModule(inputBuffer).metadata().catch(() => null);
+      if (meta?.width && meta.width <= maxWidth) {
+        return {
+          buffer: inputBuffer,
+          contentType: "image/webp",
+          ext: "webp",
+        };
+      }
+    }
+
     const webpBuffer = await sharpModule(inputBuffer)
       .rotate()
       .resize({ width: maxWidth, withoutEnlargement: true })

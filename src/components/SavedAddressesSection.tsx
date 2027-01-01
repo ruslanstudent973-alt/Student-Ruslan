@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   APIProvider,
@@ -23,14 +23,22 @@ import {
   X,
   Star,
   AlertCircle,
+  PenLine,
+  Map as MapIcon,
 } from "lucide-react";
 import type { SavedAddress, User } from "@/types";
 import {
   calculateDistanceDeliveryFee,
   DEFAULT_DISTANCE_TARIFF,
   formatDistanceLabel,
+  resolveDistanceTariff,
   type DistanceTariffConfig,
 } from "@/lib/distanceDelivery";
+import {
+  UZBEKISTAN_REGIONS,
+  getDistrictsForRegion,
+  lookupApproxDistanceKm,
+} from "@/lib/uzbekistanRegions";
 import { dispatchMapsQuotaExceeded } from "./MapsQuotaBanner";
 
 interface GeocodeCandidate {
@@ -62,6 +70,8 @@ const LABEL_OPTIONS = [
   { id: "Boshqa", label: "Boshqa", icon: MapPin },
 ] as const;
 
+type EntryTab = "manual" | "map";
+
 export const SavedAddressesSection: React.FC<{
   user: User;
   setUser: (u: User) => void;
@@ -73,17 +83,30 @@ export const SavedAddressesSection: React.FC<{
   const [addresses, setAddresses] = useState<SavedAddress[]>(
     Array.isArray(user.savedAddresses) ? user.savedAddresses : []
   );
-  const [mapsApiKey, setMapsApiKey] = useState<string>("");
   const [tariff, setTariff] = useState<DistanceTariffConfig>(DEFAULT_DISTANCE_TARIFF);
-  const [loadingConfig, setLoadingConfig] = useState(false);
+
+  // Google Maps config is lazily fetched ONLY when the optional "Xarita" tab is opened
+  const [mapsApiKey, setMapsApiKey] = useState<string>("");
+  const [mapsConfigLoaded, setMapsConfigLoaded] = useState(false);
+  const [loadingMapsConfig, setLoadingMapsConfig] = useState(false);
+  const [mapsUnavailableMsg, setMapsUnavailableMsg] = useState<string>("");
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [entryTab, setEntryTab] = useState<EntryTab>("manual");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [labelChoice, setLabelChoice] = useState<string>("Uy");
   const [customLabel, setCustomLabel] = useState<string>("");
   const [landmark, setLandmark] = useState<string>("");
   const [isDefault, setIsDefault] = useState<boolean>(false);
 
+  // Manual entry fields (primary)
+  const [manualRegion, setManualRegion] = useState<string>(UZBEKISTAN_REGIONS[0].name);
+  const [manualDistrict, setManualDistrict] = useState<string>(
+    UZBEKISTAN_REGIONS[0].districts[0].name
+  );
+  const [manualStreet, setManualStreet] = useState<string>("");
+
+  // Optional Google Maps picker state
   const [pinLat, setPinLat] = useState<number>(DEFAULT_DISTANCE_TARIFF.navoiyHubLat);
   const [pinLng, setPinLng] = useState<number>(DEFAULT_DISTANCE_TARIFF.navoiyHubLng);
   const [panTrigger, setPanTrigger] = useState<number>(0);
@@ -111,29 +134,15 @@ export const SavedAddressesSection: React.FC<{
     setAddresses(Array.isArray(user.savedAddresses) ? user.savedAddresses : []);
   }, [user.savedAddresses]);
 
+  // Load ONLY store tariff (no Google Maps network calls on mount!) and saved addresses
   useEffect(() => {
     let active = true;
-    setLoadingConfig(true);
-    safeFetchJSON("/api/maps/config")
+    safeFetchJSON("/api/store-config")
       .then((res) => {
-        if (!active || !res) return;
-        if (typeof res.apiKey === "string") setMapsApiKey(res.apiKey);
-        setTariff({
-          navoiyHubLat: Number(res.navoiyHubLat) || DEFAULT_DISTANCE_TARIFF.navoiyHubLat,
-          navoiyHubLng: Number(res.navoiyHubLng) || DEFAULT_DISTANCE_TARIFF.navoiyHubLng,
-          navoiyHubLabel: res.navoiyHubLabel || DEFAULT_DISTANCE_TARIFF.navoiyHubLabel,
-          freeDeliveryRadiusKm: Number.isFinite(Number(res.freeDeliveryRadiusKm))
-            ? Number(res.freeDeliveryRadiusKm)
-            : DEFAULT_DISTANCE_TARIFF.freeDeliveryRadiusKm,
-          distanceRatePerKmUzs: Number.isFinite(Number(res.distanceRatePerKmUzs))
-            ? Number(res.distanceRatePerKmUzs)
-            : DEFAULT_DISTANCE_TARIFF.distanceRatePerKmUzs,
-        });
+        if (!active || !res?.storeConfig) return;
+        setTariff(resolveDistanceTariff(res.storeConfig));
       })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setLoadingConfig(false);
-      });
+      .catch(() => {});
 
     if (userId) {
       safeFetchJSON(`/api/user/addresses?userId=${encodeURIComponent(userId)}`)
@@ -150,7 +159,52 @@ export const SavedAddressesSection: React.FC<{
     };
   }, [userId]);
 
-  const computeDistanceAndAddress = async (lat: number, lng: number, skipReverseGeocode = false) => {
+  const ensureMapsConfigLoaded = async () => {
+    if (mapsConfigLoaded || loadingMapsConfig) return;
+    setLoadingMapsConfig(true);
+    setMapsUnavailableMsg("");
+    try {
+      const res = await safeFetchJSON("/api/maps/config");
+      if (res && typeof res.apiKey === "string" && res.apiKey.trim()) {
+        setMapsApiKey(res.apiKey.trim());
+        setTariff(resolveDistanceTariff(res));
+      } else {
+        setMapsUnavailableMsg(
+          "Google Maps hozircha mavjud emas. «Qo'lda kiritish» orqali bemalol saqlashingiz mumkin."
+        );
+      }
+      setMapsConfigLoaded(true);
+    } catch {
+      setMapsUnavailableMsg(
+        "Google Cloud bilan bog'lanib bo'lmadi. «Qo'lda kiritish» tabidan foydalaning."
+      );
+      setMapsConfigLoaded(true);
+    } finally {
+      setLoadingMapsConfig(false);
+    }
+  };
+
+  const manualDistrictOptions = useMemo(
+    () => getDistrictsForRegion(manualRegion),
+    [manualRegion]
+  );
+
+  const manualApproxDistanceKm = useMemo(
+    () => lookupApproxDistanceKm(manualRegion, manualDistrict),
+    [manualRegion, manualDistrict]
+  );
+
+  const handleManualRegionChange = (nextRegion: string) => {
+    setManualRegion(nextRegion);
+    const districts = getDistrictsForRegion(nextRegion);
+    setManualDistrict(districts[0]?.name || "");
+  };
+
+  const computeDistanceAndAddress = async (
+    lat: number,
+    lng: number,
+    skipReverseGeocode = false
+  ) => {
     const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
     lastRouteKeyRef.current = key;
 
@@ -163,18 +217,17 @@ export const SavedAddressesSection: React.FC<{
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lat, lng }),
-    })
-      .then(async (r) => {
-        const json = await r.json().catch(() => null);
-        if (r.status === 429 || json?.quotaExceeded) {
-          dispatchMapsQuotaExceeded();
-          throw new Error(json?.error || "Google Maps kvotasi tugadi.");
-        }
-        if (!r.ok) {
-          throw new Error(json?.error || "Masofani hisoblab bo'lmadi");
-        }
-        return json;
-      });
+    }).then(async (r) => {
+      const json = await r.json().catch(() => null);
+      if (r.status === 429 || json?.quotaExceeded) {
+        dispatchMapsQuotaExceeded();
+        throw new Error(json?.error || "Google Maps kvotasi tugadi.");
+      }
+      if (!r.ok) {
+        throw new Error(json?.error || "Masofani hisoblab bo'lmadi");
+      }
+      return json;
+    });
 
     const geocodeReq = skipReverseGeocode
       ? Promise.resolve(null)
@@ -202,7 +255,10 @@ export const SavedAddressesSection: React.FC<{
         setDurationText("");
         setRouteError(
           routeData.status === "rejected"
-            ? String(routeData.reason?.message || "Yo'l masofasi topilmadi")
+            ? String(
+                routeData.reason?.message ||
+                  "Yo'l masofasi topilmadi — qo'lda kiritish tabidan foydalaning."
+              )
             : "Yo'l masofasi topilmadi"
         );
       }
@@ -228,10 +284,17 @@ export const SavedAddressesSection: React.FC<{
   const openAddModal = () => {
     playSound();
     setEditingId(null);
+    setEntryTab("manual");
     setLabelChoice("Uy");
     setCustomLabel("");
     setLandmark("");
     setIsDefault(addresses.length === 0);
+
+    const defaultRegion = UZBEKISTAN_REGIONS[0];
+    setManualRegion(defaultRegion.name);
+    setManualDistrict(defaultRegion.districts[0].name);
+    setManualStreet("");
+
     setSearchQuery("");
     setSearchResults([]);
     setFormattedAddress("");
@@ -258,18 +321,60 @@ export const SavedAddressesSection: React.FC<{
     }
     setLandmark(addr.landmark || "");
     setIsDefault(Boolean(addr.isDefault));
+
+    // Match saved region & district if possible, otherwise keep first region as fallback
+    const matchedRegion = UZBEKISTAN_REGIONS.find(
+      (r) => r.name.toLowerCase() === (addr.region || "").toLowerCase()
+    );
+    if (matchedRegion) {
+      setManualRegion(matchedRegion.name);
+      const matchedDist = matchedRegion.districts.find(
+        (d) => d.name.toLowerCase() === (addr.district || "").toLowerCase()
+      );
+      setManualDistrict(matchedDist?.name || matchedRegion.districts[0]?.name || "");
+      // Extract street part cleanly if formattedAddress starts with "Region, District, "
+      const prefix = `${matchedRegion.name}${matchedDist ? `, ${matchedDist.name}` : ""}`;
+      const cleanedStreet = addr.formattedAddress.startsWith(prefix)
+        ? addr.formattedAddress.slice(prefix.length).replace(/^,\s*/, "")
+        : addr.formattedAddress;
+      setManualStreet(cleanedStreet);
+    } else {
+      setManualRegion(UZBEKISTAN_REGIONS[0].name);
+      setManualDistrict(UZBEKISTAN_REGIONS[0].districts[0].name);
+      setManualStreet(addr.formattedAddress || "");
+    }
+
+    const hasValidCoords =
+      typeof addr.lat === "number" &&
+      typeof addr.lng === "number" &&
+      Number.isFinite(addr.lat) &&
+      Number.isFinite(addr.lng) &&
+      addr.lat > 30 &&
+      addr.lng > 50;
+
     setSearchQuery("");
     setSearchResults([]);
     setFormattedAddress(addr.formattedAddress);
     setRegion(addr.region || "");
     setDistrict(addr.district || "");
-    setPinLat(addr.lat);
-    setPinLng(addr.lng);
-    setDistanceKm(typeof addr.distanceFromNavoiyKm === "number" ? addr.distanceFromNavoiyKm : null);
+    setPinLat(hasValidCoords ? (addr.lat as number) : tariff.navoiyHubLat);
+    setPinLng(hasValidCoords ? (addr.lng as number) : tariff.navoiyHubLng);
+    setDistanceKm(
+      typeof addr.distanceFromNavoiyKm === "number" ? addr.distanceFromNavoiyKm : null
+    );
     setDurationText("");
     setRouteError("");
     setPanTrigger((n) => n + 1);
+    setEntryTab("manual");
     setModalOpen(true);
+  };
+
+  const handleTabSwitch = (nextTab: EntryTab) => {
+    playSound();
+    setEntryTab(nextTab);
+    if (nextTab === "map") {
+      void ensureMapsConfigLoaded();
+    }
   };
 
   const handleSearch = async (e?: React.FormEvent) => {
@@ -341,30 +446,64 @@ export const SavedAddressesSection: React.FC<{
       notify("Avval hisobingizga kiring", "error");
       return;
     }
-    const cleanAddress = formattedAddress.trim();
-    if (!cleanAddress) {
-      notify("Iltimos, xaritadan aniq manzilni belgilang", "error");
-      return;
-    }
     const finalLabel =
       labelChoice === "Boshqa" && customLabel.trim()
         ? customLabel.trim()
         : labelChoice;
 
-    setSaving(true);
-    try {
-      const payload: SavedAddress = {
+    let payload: SavedAddress;
+
+    if (entryTab === "manual") {
+      if (!manualRegion.trim()) {
+        notify("Iltimos, viloyatni tanlang", "error");
+        return;
+      }
+      if (!manualDistrict.trim()) {
+        notify("Iltimos, tuman yoki shaharni tanlang", "error");
+        return;
+      }
+      const composedAddress = [
+        manualRegion.trim(),
+        manualDistrict.trim(),
+        manualStreet.trim(),
+      ]
+        .filter(Boolean)
+        .join(", ");
+
+      payload = {
+        id: editingId || `addr_${Date.now()}`,
+        label: finalLabel,
+        formattedAddress: composedAddress,
+        region: manualRegion.trim(),
+        district: manualDistrict.trim(),
+        landmark: landmark.trim(),
+        source: "manual",
+        distanceFromNavoiyKm: manualApproxDistanceKm,
+        isDefault,
+      };
+    } else {
+      const cleanAddress = formattedAddress.trim();
+      if (!cleanAddress) {
+        notify("Iltimos, xaritadan aniq manzilni belgilang", "error");
+        return;
+      }
+      payload = {
         id: editingId || `addr_${Date.now()}`,
         label: finalLabel,
         formattedAddress: cleanAddress,
         region: region.trim(),
         district: district.trim(),
         landmark: landmark.trim(),
+        source: "map",
         lat: Number(pinLat.toFixed(6)),
         lng: Number(pinLng.toFixed(6)),
         distanceFromNavoiyKm: distanceKm ?? 0,
         isDefault,
       };
+    }
+
+    setSaving(true);
+    try {
       const res = await safeFetchJSON("/api/user/addresses", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -424,8 +563,17 @@ export const SavedAddressesSection: React.FC<{
     }
   };
 
+  const activeDistanceForPreview =
+    entryTab === "manual" ? manualApproxDistanceKm : distanceKm;
   const liveFee =
-    distanceKm !== null ? calculateDistanceDeliveryFee(distanceKm, tariff) : null;
+    activeDistanceForPreview !== null
+      ? calculateDistanceDeliveryFee(activeDistanceForPreview, tariff)
+      : null;
+
+  const canSave =
+    entryTab === "manual"
+      ? Boolean(manualRegion.trim() && manualDistrict.trim())
+      : Boolean(formattedAddress.trim() && !computingRoute);
 
   return (
     <section className="yuyu-glass p-6 sm:p-7 rounded-3xl space-y-5">
@@ -448,7 +596,7 @@ export const SavedAddressesSection: React.FC<{
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-white text-xs font-semibold transition-colors shadow-sm cursor-pointer"
         >
           <Plus size={15} />
-          <span>Xaritadan qo&apos;shish</span>
+          <span>Manzil qo&apos;shish</span>
         </button>
       </div>
 
@@ -456,10 +604,10 @@ export const SavedAddressesSection: React.FC<{
         <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/50 dark:bg-slate-900/40 p-6 text-center space-y-2.5">
           <MapPin size={28} className="mx-auto text-slate-300 dark:text-slate-600" />
           <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-            Hali xaritadan manzil belgilanmagan
+            Hali yetkazish manzili qo&apos;shilmagan
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-            Boshqa viloyat, shahar, tuman yoki qishloqqa uyigacha yetkazish uchun uyingizni xaritadan belgilang — kargo chiqqanda masofa narxi avtomatik qo&apos;shib hisoblanadi.
+            Viloyat va tuman/shaharingizni tanlab manzil qo&apos;shing — kargo chiqqanda masofa narxi birga hisoblanadi.
           </p>
         </div>
       ) : (
@@ -495,7 +643,8 @@ export const SavedAddressesSection: React.FC<{
                         )}
                       </div>
                       <p className="text-[11px] font-mono text-slate-500">
-                        Navoiydan: {formatDistanceLabel(addr.distanceFromNavoiyKm || 0) || "—"}
+                        Navoiydan: {addr.source === "manual" ? "~" : ""}
+                        {formatDistanceLabel(addr.distanceFromNavoiyKm || 0) || "—"}
                       </p>
                     </div>
                   </div>
@@ -560,7 +709,7 @@ export const SavedAddressesSection: React.FC<{
         </div>
       )}
 
-      {/* Interactive Google Maps Address Picker Modal */}
+      {/* Manual-first Address Modal + Optional Google Maps Tab */}
       <AnimatePresence>
         {modalOpen && (
           <motion.div
@@ -578,10 +727,12 @@ export const SavedAddressesSection: React.FC<{
               <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-slate-200/70 dark:border-slate-800">
                 <div>
                   <h3 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-                    {editingId ? "Manzilni tahrirlash" : "Xaritadan uy manzilini belgilash"}
+                    {editingId ? "Manzilni tahrirlash" : "Yetkazish manzilini qo'shish"}
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Xaritani bosing yoki qizil belgini uyingiz ustiga suring
+                    {entryTab === "manual"
+                      ? "Viloyat va tuman/shaharni tanlang — masofa taxminan hisoblanadi"
+                      : "Xaritani bosing yoki qizil belgini uyingiz ustiga suring"}
                   </p>
                 </div>
                 <button
@@ -594,157 +745,265 @@ export const SavedAddressesSection: React.FC<{
               </div>
 
               <div className="p-5 sm:p-6 space-y-4 max-h-[82vh] overflow-y-auto">
-                {/* Search bar + GPS */}
-                <form onSubmit={handleSearch} className="flex gap-2">
-                  <div className="relative flex-1">
-                    <Search
-                      size={15}
-                      className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-                    />
-                    <input
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Shahar, tuman, qishloq yoki ko'cha nomi..."
-                      className="w-full pl-9 pr-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm outline-none focus:border-[#2563EB]"
-                    />
-                  </div>
+                {/* Primary Manual Tab / Optional Map Tab Switcher */}
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/70 dark:border-slate-700/70">
                   <button
-                    type="submit"
-                    disabled={searching}
-                    className="px-4 py-2.5 bg-[#0F294A] dark:bg-blue-600 text-white rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-60 cursor-pointer"
+                    type="button"
+                    onClick={() => handleTabSwitch("manual")}
+                    className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                      entryTab === "manual"
+                        ? "bg-white dark:bg-slate-900 text-[#2563EB] dark:text-blue-400 shadow-xs"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    }`}
                   >
-                    {searching ? <Loader2 size={14} className="animate-spin" /> : "Qidirish"}
+                    <PenLine size={14} />
+                    <span>Qo&apos;lda kiritish</span>
                   </button>
                   <button
                     type="button"
-                    onClick={handleUseCurrentLocation}
-                    disabled={locatingGps}
-                    title="Mening joylashuvim"
-                    className="px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[#2563EB] hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                    onClick={() => handleTabSwitch("map")}
+                    className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                      entryTab === "map"
+                        ? "bg-white dark:bg-slate-900 text-[#2563EB] dark:text-blue-400 shadow-xs"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    }`}
                   >
-                    {locatingGps ? (
-                      <Loader2 size={16} className="animate-spin" />
-                    ) : (
-                      <Navigation size={16} />
-                    )}
+                    <MapIcon size={14} />
+                    <span>Xarita (ixtiyoriy)</span>
                   </button>
-                </form>
+                </div>
 
-                {searchResults.length > 0 && (
-                  <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 divide-y divide-slate-200/70 dark:divide-slate-700 overflow-hidden">
-                    {searchResults.map((cand, idx) => (
-                      <button
-                        key={`${cand.lat}-${cand.lng}-${idx}`}
-                        type="button"
-                        onClick={() => handleSelectCandidate(cand)}
-                        className="w-full px-4 py-2.5 text-left text-xs hover:bg-blue-50 dark:hover:bg-slate-700/80 flex items-center gap-2 transition-colors cursor-pointer"
-                      >
-                        <MapPin size={13} className="text-[#2563EB] shrink-0" />
-                        <span className="text-slate-800 dark:text-slate-200 truncate">
-                          {cand.formattedAddress}
+                {/* ================= MANUAL ENTRY TAB (DEFAULT) ================= */}
+                {entryTab === "manual" ? (
+                  <div className="space-y-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="space-y-1.5 block">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                          Viloyat / Hudud
                         </span>
-                      </button>
-                    ))}
+                        <select
+                          value={manualRegion}
+                          onChange={(e) => handleManualRegionChange(e.target.value)}
+                          className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white outline-none focus:border-[#2563EB]"
+                        >
+                          {UZBEKISTAN_REGIONS.map((r) => (
+                            <option key={r.name} value={r.name}>
+                              {r.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="space-y-1.5 block">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                          Tuman / Shahar
+                        </span>
+                        <select
+                          value={manualDistrict}
+                          onChange={(e) => setManualDistrict(e.target.value)}
+                          className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white outline-none focus:border-[#2563EB]"
+                        >
+                          {manualDistrictOptions.map((d) => (
+                            <option key={d.name} value={d.name}>
+                              {d.name} (~{d.approxKmFromNavoiy} km)
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+
+                    <label className="space-y-1.5 block">
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                        Qishloq / Mahalla / Ko&apos;cha / Uy raqami
+                      </span>
+                      <input
+                        value={manualStreet}
+                        onChange={(e) => setManualStreet(e.target.value)}
+                        placeholder="Masalan: Navbahor MFY, Bog'iston ko'chasi 14-uy"
+                        className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm text-slate-900 dark:text-white outline-none focus:border-[#2563EB]"
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  /* ================= OPTIONAL GOOGLE MAPS TAB ================= */
+                  <div className="space-y-3">
+                    {mapsUnavailableMsg && !mapsApiKey ? (
+                      <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 p-5 text-center space-y-3">
+                        <AlertCircle size={24} className="mx-auto text-amber-500" />
+                        <p className="text-xs sm:text-sm text-amber-900 dark:text-amber-200">
+                          {mapsUnavailableMsg}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setEntryTab("manual")}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          <PenLine size={13} />
+                          <span>Qo&apos;lda kiritishga qaytish</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <form onSubmit={handleSearch} className="flex gap-2">
+                          <div className="relative flex-1">
+                            <Search
+                              size={15}
+                              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                            />
+                            <input
+                              value={searchQuery}
+                              onChange={(e) => setSearchQuery(e.target.value)}
+                              placeholder="Shahar, tuman, qishloq yoki ko'cha nomi..."
+                              className="w-full pl-9 pr-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm outline-none focus:border-[#2563EB]"
+                            />
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={searching}
+                            className="px-4 py-2.5 bg-[#0F294A] dark:bg-blue-600 text-white rounded-xl text-xs font-semibold whitespace-nowrap disabled:opacity-60 cursor-pointer"
+                          >
+                            {searching ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              "Qidirish"
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleUseCurrentLocation}
+                            disabled={locatingGps}
+                            title="Mening joylashuvim"
+                            className="px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[#2563EB] hover:bg-blue-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                          >
+                            {locatingGps ? (
+                              <Loader2 size={16} className="animate-spin" />
+                            ) : (
+                              <Navigation size={16} />
+                            )}
+                          </button>
+                        </form>
+
+                        {searchResults.length > 0 && (
+                          <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 divide-y divide-slate-200/70 dark:divide-slate-700 overflow-hidden">
+                            {searchResults.map((cand, idx) => (
+                              <button
+                                key={`${cand.lat}-${cand.lng}-${idx}`}
+                                type="button"
+                                onClick={() => handleSelectCandidate(cand)}
+                                className="w-full px-4 py-2.5 text-left text-xs hover:bg-blue-50 dark:hover:bg-slate-700/80 flex items-center gap-2 transition-colors cursor-pointer"
+                              >
+                                <MapPin size={13} className="text-[#2563EB] shrink-0" />
+                                <span className="text-slate-800 dark:text-slate-200 truncate">
+                                  {cand.formattedAddress}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="w-full h-[300px] sm:h-[340px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 relative bg-slate-100 dark:bg-slate-800">
+                          {mapsApiKey ? (
+                            <APIProvider apiKey={mapsApiKey} language="uz" region="UZ">
+                              <GoogleMap
+                                defaultCenter={{ lat: pinLat, lng: pinLng }}
+                                defaultZoom={editingId ? 13 : 9}
+                                mapId="DEMO_MAP_ID"
+                                internalUsageAttributionIds={[
+                                  "gmp_mcp_codeassist_v1_aistudio",
+                                ]}
+                                gestureHandling="greedy"
+                                disableDefaultUI={false}
+                                streetViewControl={false}
+                                style={{ width: "100%", height: "100%" }}
+                                onClick={(ev) => {
+                                  const ll = ev.detail?.latLng;
+                                  if (!ll) return;
+                                  playSound();
+                                  void computeDistanceAndAddress(ll.lat, ll.lng, false);
+                                }}
+                              >
+                                <MapViewportController
+                                  targetLat={pinLat}
+                                  targetLng={pinLng}
+                                  zoom={13}
+                                  triggerKey={panTrigger}
+                                />
+                                <AdvancedMarker
+                                  position={{
+                                    lat: tariff.navoiyHubLat,
+                                    lng: tariff.navoiyHubLng,
+                                  }}
+                                  title={tariff.navoiyHubLabel}
+                                >
+                                  <Pin
+                                    background="#2563EB"
+                                    borderColor="#1D4ED8"
+                                    glyphColor="#FFFFFF"
+                                  />
+                                </AdvancedMarker>
+                                <AdvancedMarker
+                                  position={{ lat: pinLat, lng: pinLng }}
+                                  draggable
+                                  title="Sizning manzilingiz"
+                                  onDragEnd={(ev) => {
+                                    const ll = ev.latLng;
+                                    if (!ll) return;
+                                    const rawLat =
+                                      typeof ll.lat === "function" ? ll.lat() : ll.lat;
+                                    const rawLng =
+                                      typeof ll.lng === "function" ? ll.lng() : ll.lng;
+                                    void computeDistanceAndAddress(
+                                      Number(rawLat),
+                                      Number(rawLng),
+                                      false
+                                    );
+                                  }}
+                                >
+                                  <Pin
+                                    background="#DC2626"
+                                    borderColor="#991B1B"
+                                    glyphColor="#FFFFFF"
+                                  />
+                                </AdvancedMarker>
+                              </GoogleMap>
+                            </APIProvider>
+                          ) : (
+                            <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-2 text-xs text-slate-500">
+                              <Loader2 size={22} className="animate-spin text-[#2563EB]" />
+                              <span>Xarita yuklanmoqda...</span>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
 
-                {/* Map Surface */}
-                <div className="w-full h-[320px] sm:h-[360px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 relative bg-slate-100 dark:bg-slate-800">
-                  {mapsApiKey ? (
-                    <APIProvider apiKey={mapsApiKey} language="uz" region="UZ">
-                      <GoogleMap
-                        defaultCenter={{ lat: pinLat, lng: pinLng }}
-                        defaultZoom={editingId ? 13 : 9}
-                        mapId="DEMO_MAP_ID"
-                        internalUsageAttributionIds={["gmp_mcp_codeassist_v1_aistudio"]}
-                        gestureHandling="greedy"
-                        disableDefaultUI={false}
-                        streetViewControl={false}
-                        style={{ width: "100%", height: "100%" }}
-                        onClick={(ev) => {
-                          const ll = ev.detail?.latLng;
-                          if (!ll) return;
-                          playSound();
-                          void computeDistanceAndAddress(ll.lat, ll.lng, false);
-                        }}
-                      >
-                        <MapViewportController
-                          targetLat={pinLat}
-                          targetLng={pinLng}
-                          zoom={13}
-                          triggerKey={panTrigger}
-                        />
-                        {/* Navoiy Hub Origin Pin */}
-                        <AdvancedMarker
-                          position={{
-                            lat: tariff.navoiyHubLat,
-                            lng: tariff.navoiyHubLng,
-                          }}
-                          title={tariff.navoiyHubLabel}
-                        >
-                          <Pin
-                            background="#2563EB"
-                            borderColor="#1D4ED8"
-                            glyphColor="#FFFFFF"
-                          />
-                        </AdvancedMarker>
-                        {/* Customer Selected Destination Pin */}
-                        <AdvancedMarker
-                          position={{ lat: pinLat, lng: pinLng }}
-                          draggable
-                          title="Sizning manzilingiz"
-                          onDragEnd={(ev) => {
-                            const ll = ev.latLng;
-                            if (!ll) return;
-                            const rawLat = typeof ll.lat === "function" ? ll.lat() : ll.lat;
-                            const rawLng = typeof ll.lng === "function" ? ll.lng() : ll.lng;
-                            void computeDistanceAndAddress(Number(rawLat), Number(rawLng), false);
-                          }}
-                        >
-                          <Pin
-                            background="#DC2626"
-                            borderColor="#991B1B"
-                            glyphColor="#FFFFFF"
-                          />
-                        </AdvancedMarker>
-                      </GoogleMap>
-                    </APIProvider>
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-2 text-xs text-slate-500">
-                      {loadingConfig ? (
-                        <>
-                          <Loader2 size={22} className="animate-spin text-[#2563EB]" />
-                          <span>Xarita yuklanmoqda...</span>
-                        </>
-                      ) : (
-                        <>
-                          <AlertCircle size={22} className="text-amber-500" />
-                          <span>Google Maps API kaliti hali sozlanmagan.</span>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Live Address + Road Distance Breakdown */}
+                {/* Live Address + Distance Breakdown */}
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 space-y-2.5">
                   <div className="flex items-start justify-between gap-3">
                     <div className="space-y-0.5 min-w-0">
                       <p className="text-[11px] font-semibold text-slate-500">
-                        Tanlangan manzil
+                        {entryTab === "manual"
+                          ? "Tanlangan hudud va taxminiy masofa"
+                          : "Xaritadan tanlangan manzil"}
                       </p>
                       <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
-                        {geocoding
+                        {entryTab === "manual"
+                          ? [manualRegion, manualDistrict, manualStreet]
+                              .filter(Boolean)
+                              .join(", ") || "Viloyat va tumanni tanlang"
+                          : geocoding
                           ? "Manzil aniqlanmoqda..."
                           : formattedAddress || "Xaritadan uy nuqtasini bosing"}
                       </p>
                     </div>
-                    {computingRoute && (
+                    {entryTab === "map" && computingRoute && (
                       <Loader2 size={16} className="animate-spin text-[#2563EB] shrink-0" />
                     )}
                   </div>
 
-                  {routeError && (
+                  {entryTab === "map" && routeError && (
                     <p className="text-[11px] text-amber-700 dark:text-amber-400">
                       {routeError}
                     </p>
@@ -755,9 +1014,10 @@ export const SavedAddressesSection: React.FC<{
                       <div>
                         <p className="text-[10px] text-slate-500">Navoiydan masofa</p>
                         <p className="font-mono font-bold text-slate-900 dark:text-white">
+                          {entryTab === "manual" ? "~" : ""}
                           {formatDistanceLabel(liveFee.distanceKm)}
                         </p>
-                        {durationText && (
+                        {entryTab === "map" && durationText && (
                           <p className="text-[10px] text-slate-400">≈ {durationText}</p>
                         )}
                       </div>
@@ -768,7 +1028,7 @@ export const SavedAddressesSection: React.FC<{
                         </p>
                       </div>
                       <div>
-                        <p className="text-[10px] text-slate-500">Yetkazish narxi</p>
+                        <p className="text-[10px] text-slate-500">Taxminiy narx</p>
                         <p
                           className={`font-mono font-bold ${
                             liveFee.isFreeZone
@@ -782,6 +1042,12 @@ export const SavedAddressesSection: React.FC<{
                         </p>
                       </div>
                     </div>
+                  )}
+
+                  {entryTab === "manual" && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Aniq km va yakuniy summa kargo tortilganda admin tomonidan tasdiqlanadi.
+                    </p>
                   )}
                 </div>
 
@@ -823,7 +1089,7 @@ export const SavedAddressesSection: React.FC<{
                   <input
                     value={landmark}
                     onChange={(e) => setLandmark(e.target.value)}
-                    placeholder="Mo'ljal, uy raqami yoki qo'shimcha izoh (ixtiyoriy)"
+                    placeholder="Mo'ljal yoki qo'shimcha izoh / telefon (ixtiyoriy)"
                     className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs outline-none focus:border-[#2563EB]"
                   />
 
@@ -848,7 +1114,7 @@ export const SavedAddressesSection: React.FC<{
                   </button>
                   <button
                     type="button"
-                    disabled={saving || computingRoute || !formattedAddress.trim()}
+                    disabled={saving || !canSave}
                     onClick={handleSaveAddress}
                     className="flex-1 py-3 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm cursor-pointer"
                   >

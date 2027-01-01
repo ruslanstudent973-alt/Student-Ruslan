@@ -165,18 +165,27 @@ async function handleCargoPaymentAction(
         ? incomingSnapshot
         : order.deliveryAddressSnapshot || null;
 
+      const rawAdminDist =
+        body.distanceFromNavoiyKm !== undefined &&
+        body.distanceFromNavoiyKm !== null &&
+        body.distanceFromNavoiyKm !== ""
+          ? Number(body.distanceFromNavoiyKm)
+          : NaN;
+      const hasAdminDistOverride = Number.isFinite(rawAdminDist) && rawAdminDist >= 0;
+
       let distanceKm = 0;
-      if (snapshot && Number.isFinite(Number(snapshot.distanceFromNavoiyKm))) {
+      if (hasAdminDistOverride) {
+        distanceKm = Math.max(0, rawAdminDist);
+      } else if (snapshot && Number.isFinite(Number(snapshot.distanceFromNavoiyKm))) {
         distanceKm = Math.max(0, Number(snapshot.distanceFromNavoiyKm));
       } else if (hasExplicitSnapshot && incomingSnapshot === null) {
         distanceKm = 0;
-      } else if (Number.isFinite(Number(body.distanceFromNavoiyKm))) {
-        distanceKm = Math.max(0, Number(body.distanceFromNavoiyKm));
       } else if (Number.isFinite(Number(order.distanceFromNavoiyKm))) {
         distanceKm = Math.max(0, Number(order.distanceFromNavoiyKm));
       }
 
-      const distanceFee = snapshot
+      const shouldChargeDistance = Boolean(snapshot) || (hasAdminDistOverride && distanceKm > 0);
+      const distanceFee = shouldChargeDistance
         ? calculateDistanceDeliveryFee(distanceKm, tariff)
         : {
             distanceKm,
@@ -196,7 +205,17 @@ async function handleCargoPaymentAction(
       order.cargoMethod = cargoMethod;
       order.cargoFeeUzs = cargoFeeUzs;
       if (hasExplicitSnapshot) {
-        order.deliveryAddressSnapshot = incomingSnapshot;
+        const nextSnapshot =
+          incomingSnapshot && hasAdminDistOverride
+            ? { ...incomingSnapshot, distanceFromNavoiyKm: distanceFee.distanceKm }
+            : incomingSnapshot;
+        order.deliveryAddressSnapshot = nextSnapshot;
+        order.markModified("deliveryAddressSnapshot");
+      } else if (hasAdminDistOverride && order.deliveryAddressSnapshot) {
+        order.deliveryAddressSnapshot = {
+          ...order.deliveryAddressSnapshot,
+          distanceFromNavoiyKm: distanceFee.distanceKm,
+        };
         order.markModified("deliveryAddressSnapshot");
       }
       order.distanceFromNavoiyKm = distanceFee.distanceKm;

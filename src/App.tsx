@@ -65,8 +65,16 @@ import {
 } from './utils/affiliateTracking';
 import { getEffectiveVipStatus } from './utils/vip';
 import {
+  clearCachedSessionUser,
+  getCanonicalUserId,
   getSuggestedDeviceLabel,
+  matchesUserIdentity,
+  persistCachedSessionUser,
+  readCachedSessionUser,
+  readLastSafeView,
   readStoredAdminDeviceToken,
+  readStoredSessionId,
+  writeLastSafeView,
   writeStoredAdminDeviceToken
 } from './utils/authHelpers';
 import { soundEngine } from './utils/soundEngine';
@@ -179,12 +187,14 @@ const translations = {
 const safeFetchJSON = async (url: string, options?: RequestInit, retries = 3) => {
   const adminToken = readStoredAdminDeviceToken();
   const baseHeaders: Record<string, string> = {
-    Accept: 'application/json'
+    Accept: 'application/json',
+    'X-Requested-With': 'XMLHttpRequest'
   };
   if (adminToken) {
     baseHeaders['x-admin-device-token'] = adminToken;
   }
   const mergedOptions: RequestInit = {
+    credentials: 'same-origin',
     ...options,
     headers: {
       ...baseHeaders,
@@ -303,6 +313,7 @@ const App: React.FC<{
   const [securityAttacks24h, setSecurityAttacks24h] = useState<number>(0);
   const [pendingDeepLinkProductId, setPendingDeepLinkProductId] = useState<string | null>(null);
   const [isInitialLoaded, setIsInitialLoaded] = useState(initialProducts.length > 0);
+  const [sessionResolved, setSessionResolved] = useState(false);
   const [isVipModalOpen, setIsVipModalOpen] = useState(false);
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState(false);
   const [bundles, setBundles] = useState<ProductBundle[]>([]);
@@ -458,28 +469,27 @@ const App: React.FC<{
     return () => document.removeEventListener('click', handleGlobalClick, true);
   }, []);
 
-  // Hydrate browser-only preferences, cached user profile & deep-link pathname after mount for instant first paint
+  const syncCurrentUser = useCallback((user: User | null) => {
+    setCurrentUser(user);
+    if (user) {
+      persistCachedSessionUser(user);
+    }
+  }, []);
+
+  // Hydrate browser preferences, instant cached user snapshot, and verify server HttpOnly session on mount
   useEffect(() => {
+    let active = true;
     captureAffiliateRefFromUrl();
+    let cachedUser: User | null = null;
     try {
       const savedTheme = localStorage.getItem('yuyu_theme');
       if (savedTheme === 'dark' || savedTheme === 'light') {
         setTheme(savedTheme);
       }
-      const cachedUserRaw = localStorage.getItem('yuyu_shop_cached_user');
-      const sessionId =
-        localStorage.getItem('yuyu_shop_session_id') ||
-        localStorage.getItem('ruslan_shop_session_id');
-      if (cachedUserRaw && sessionId) {
-        const parsedUser = JSON.parse(cachedUserRaw);
-        if (
-          parsedUser &&
-          typeof parsedUser === 'object' &&
-          (parsedUser.telegramId === sessionId || parsedUser.phoneNumber === sessionId)
-        ) {
-          setCurrentUser(parsedUser);
-          setIsInitialLoaded(true);
-        }
+      cachedUser = readCachedSessionUser<User>();
+      if (cachedUser) {
+        setCurrentUser(cachedUser);
+        setIsInitialLoaded(true);
       }
     } catch {}
     setThemeHydrated(true);
@@ -488,7 +498,60 @@ const App: React.FC<{
     if (deepId) {
       setPendingDeepLinkProductId(deepId);
     }
-  }, []);
+
+    (async () => {
+      try {
+        const res = await fetch('/api/auth/me', {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' }
+        });
+        if (!active) return;
+
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (!active) return;
+          if (data?.authenticated && data?.user) {
+            syncCurrentUser(data.user);
+            setIsInitialLoaded(true);
+            return;
+          }
+          // No session cookie present: keep guest logged out.
+          // If a cached local profile exists (e.g. pre-cookie migration or strict iframe cookie policy),
+          // keep non-admin UI or device-token-backed admin UI intact instead of forcing a login loop on Ctrl+F5.
+          if (data && data.authenticated === false) {
+            if (!cachedUser) {
+              clearCachedSessionUser();
+              setCurrentUser(null);
+            } else if (cachedUser.isAdmin && !readStoredAdminDeviceToken()) {
+              clearCachedSessionUser();
+              setCurrentUser(null);
+            }
+            return;
+          }
+          return;
+        }
+
+        if (res.status === 401) {
+          clearCachedSessionUser();
+          setCurrentUser(null);
+          return;
+        }
+        // Transient server errors (5xx) keep cachedUser alive so Ctrl+F5 never forces logout
+      } catch {
+        // Offline / transient network failure keeps cachedUser alive
+      } finally {
+        if (active) {
+          setSessionResolved(true);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [syncCurrentUser]);
 
   // Silent, non-blocking site visit audit logging (zero impact on storefront UX)
   useEffect(() => {
@@ -558,8 +621,8 @@ const App: React.FC<{
   const fetchData = async (activeUserId?: string) => {
     try {
       const [productsResult, dataResult] = await Promise.all([
-        safeFetchJSON('/api/products', undefined, 2).catch(() => null),
-        safeFetchJSON('/api/data')
+        safeFetchJSON('/api/products', { cache: 'no-store' }, 2).catch(() => null),
+        safeFetchJSON('/api/data', { cache: 'no-store' })
       ]);
 
       if (productsResult && Array.isArray(productsResult.products) && productsResult.products.length > 0) {
@@ -572,31 +635,14 @@ const App: React.FC<{
       }
 
       const sessionId =
-        activeUserId ||
-        currentUser?.telegramId ||
-        (() => {
-          try {
-            return (
-              localStorage.getItem('yuyu_shop_session_id') ||
-              localStorage.getItem('ruslan_shop_session_id') ||
-              ''
-            );
-          } catch {
-            return '';
-          }
-        })();
+        activeUserId || getCanonicalUserId(currentUser) || readStoredSessionId();
 
       if (data && Array.isArray(data.users)) {
         setAllUsers(data.users);
         if (sessionId) {
-          const foundUser = data.users.find(
-            (u: any) => u.phoneNumber === sessionId || u.telegramId === sessionId
-          );
+          const foundUser = data.users.find((u: any) => matchesUserIdentity(u, sessionId));
           if (foundUser) {
-            setCurrentUser(foundUser);
-            try {
-              localStorage.setItem('yuyu_shop_cached_user', JSON.stringify(foundUser));
-            } catch {}
+            syncCurrentUser(foundUser);
           }
         }
       }
@@ -653,7 +699,7 @@ const App: React.FC<{
   }, [currentUser?.telegramId]);
 
   useEffect(() => {
-    if (currentView === 'loading' && isInitialLoaded) {
+    if (currentView === 'loading' && sessionResolved) {
       const params = new URLSearchParams(window.location.search);
       if (params.get('admin_invite')) {
         if (currentUser && !currentUser.isAdmin) {
@@ -675,10 +721,12 @@ const App: React.FC<{
             } catch (err: any) {
               notify(err?.message || "Taklif havolasi yaroqsiz", 'error');
             } finally {
-              try {
-                localStorage.removeItem('yuyu_shop_session_id');
-                localStorage.removeItem('ruslan_shop_session_id');
-              } catch {}
+              void fetch('/api/auth/logout', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+              }).catch(() => {});
+              clearCachedSessionUser();
               window.history.replaceState({}, '', '/');
               setCurrentUser(null);
               setCurrentView('auth');
@@ -715,7 +763,16 @@ const App: React.FC<{
         } else if (window.location.pathname === '/tayyor-bozor') {
           setCurrentView('tayyor_bozor');
         } else {
-          setCurrentView('home');
+          const savedView = readLastSafeView() as View | null;
+          if (
+            savedView &&
+            (!savedView.startsWith('admin_') ||
+              (currentUser.isAdmin && Boolean(readStoredAdminDeviceToken())))
+          ) {
+            setCurrentView(savedView);
+          } else {
+            setCurrentView('home');
+          }
         }
       } else {
         if (queryView === 'orders') {
@@ -726,7 +783,7 @@ const App: React.FC<{
         setCurrentView('auth');
       }
     }
-  }, [currentView, isInitialLoaded, currentUser, allProducts, pendingDeepLinkProductId]);
+  }, [currentView, sessionResolved, isInitialLoaded, currentUser, allProducts, pendingDeepLinkProductId]);
 
   const filteredProducts = allProducts.filter((p) => {
     const matchesSearch =
@@ -764,12 +821,11 @@ const App: React.FC<{
   };
 
   const handleAuthSuccess = async (savedUser: User) => {
-    setCurrentUser(savedUser);
-    try {
-      localStorage.setItem('yuyu_shop_session_id', savedUser.telegramId);
-    } catch {}
+    syncCurrentUser(savedUser);
+    setSessionResolved(true);
+    setIsInitialLoaded(true);
 
-    await fetchData(savedUser.telegramId);
+    await fetchData(getCanonicalUserId(savedUser));
     soundEngine.playWelcome();
     notify(`Xush kelibsiz, ${savedUser.username}!`, 'success');
     if (pendingDeepLinkProductId) {
@@ -994,9 +1050,9 @@ const App: React.FC<{
         );
         if (
           currentUser &&
-          (currentUser.telegramId === u.telegramId || currentUser.phoneNumber === u.phoneNumber)
+          matchesUserIdentity(currentUser, getCanonicalUserId(u))
         ) {
-          setCurrentUser(u);
+          syncCurrentUser(u);
         }
       }
       if (status === 'delivered' && updatedOrder?.cashbackEarned > 0) {
@@ -1057,6 +1113,7 @@ const App: React.FC<{
       cargoRatePerKg: number;
       cargoMethod: 'avto' | 'avia';
       deliveryAddressSnapshot?: SavedAddress | null;
+      distanceFromNavoiyKm?: number;
     }
   ) => {
     try {
@@ -1231,6 +1288,7 @@ const App: React.FC<{
   const navigate = (view: View) => {
     playClickSound();
     setCurrentView(view);
+    writeLastSafeView(view);
     try {
       const targetPath =
         view === 'find_product'
@@ -1264,10 +1322,12 @@ const App: React.FC<{
 
   const handleLogout = () => {
     playClickSound();
-    try {
-      localStorage.removeItem('yuyu_shop_session_id');
-      localStorage.removeItem('ruslan_shop_session_id');
-    } catch {}
+    void fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    }).catch(() => {});
+    clearCachedSessionUser();
     setCurrentUser(null);
     setCart([]);
     setWishlist([]);
@@ -2031,11 +2091,8 @@ const App: React.FC<{
                     : item
                 )
               );
-              if (
-                currentUser.telegramId === updatedUser.telegramId ||
-                currentUser.phoneNumber === updatedUser.phoneNumber
-              ) {
-                setCurrentUser(updatedUser);
+              if (matchesUserIdentity(currentUser, getCanonicalUserId(updatedUser))) {
+                syncCurrentUser(updatedUser);
               }
             }}
             onBack={() => navigate('profile')}
@@ -2155,16 +2212,15 @@ const App: React.FC<{
         onClose={() => setIsVipModalOpen(false)}
         user={currentUser}
         onSubscribed={(updatedUser) => {
-          setCurrentUser(updatedUser);
+          syncCurrentUser(updatedUser);
           setAllUsers((prev) =>
             prev.map((item) =>
-              item.telegramId === updatedUser.telegramId ||
-              item.phoneNumber === updatedUser.phoneNumber
+              matchesUserIdentity(item, getCanonicalUserId(updatedUser))
                 ? updatedUser
                 : item
             )
           );
-          fetchData(updatedUser.telegramId);
+          fetchData(getCanonicalUserId(updatedUser));
         }}
         notify={notify}
         safeFetchJSON={safeFetchJSON}

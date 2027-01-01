@@ -401,20 +401,27 @@ export async function POST(request: NextRequest) {
 
     await connectToDatabase();
 
+    const parseMediaIdx = (url: string): number | null => {
+      const leaf = (url.split("/").pop() || "").split("?")[0].trim();
+      if (!/^\d+$/.test(leaf)) return null;
+      const n = Number(leaf);
+      return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    };
+
     // Preserve legacy /api/media/product/... references when editing existing records
     const existing = await ProductModel.findOne({ id: rawId }).lean();
     const resolvedImages = existing
       ? images.map((img) => {
           if (img.startsWith("/api/media/product/")) {
-            const idx = Number(img.split("/").pop());
-            if (!Number.isNaN(idx) && Array.isArray(existing.images) && existing.images[idx]) {
+            const idx = parseMediaIdx(img);
+            if (idx !== null && Array.isArray(existing.images) && existing.images[idx]) {
               return existing.images[idx];
             }
           }
           if (img.startsWith("/api/media/product-color/")) {
-            const idx = Number(img.split("/").pop());
+            const idx = parseMediaIdx(img);
             if (
-              !Number.isNaN(idx) &&
+              idx !== null &&
               Array.isArray(existing.colorVariants) &&
               existing.colorVariants[idx]?.imageUrl
             ) {
@@ -428,8 +435,8 @@ export async function POST(request: NextRequest) {
     const resolvedVideos = existing
       ? videos.map((vid) => {
           if (vid.startsWith("/api/media/product-video/")) {
-            const idx = Number(vid.split("/").pop());
-            if (!Number.isNaN(idx) && Array.isArray(existing.videos) && existing.videos[idx]) {
+            const idx = parseMediaIdx(vid);
+            if (idx !== null && Array.isArray(existing.videos) && existing.videos[idx]) {
               return existing.videos[idx];
             }
           }
@@ -440,9 +447,9 @@ export async function POST(request: NextRequest) {
     const resolvedColorVariants = existing
       ? colorVariants.map((cv) => {
           if (cv.imageUrl.startsWith("/api/media/product-color/")) {
-            const idx = Number(cv.imageUrl.split("/").pop());
+            const idx = parseMediaIdx(cv.imageUrl);
             if (
-              !Number.isNaN(idx) &&
+              idx !== null &&
               Array.isArray(existing.colorVariants) &&
               existing.colorVariants[idx]?.imageUrl
             ) {

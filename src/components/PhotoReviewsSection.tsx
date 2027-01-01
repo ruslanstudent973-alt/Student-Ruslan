@@ -199,7 +199,7 @@ export const PhotoReviewsSection: React.FC<{
                 key={idx}
                 className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white"
               >
-                <SafeImage src={url} alt="" className="w-full h-full object-cover" />
+                <SafeImage src={url} alt="" optimizeWidth={160} optimizeQuality={70} className="w-full h-full object-cover" />
                 <button
                   type="button"
                   onClick={() => setImages((prev) => prev.filter((_, i) => i !== idx))}
@@ -318,7 +318,7 @@ export const PhotoReviewsSection: React.FC<{
                         onClick={() => setLightboxUrl(img)}
                         className="w-20 h-20 rounded-xl overflow-hidden border border-slate-200/80 dark:border-slate-700/70 bg-white hover:opacity-90 transition-opacity"
                       >
-                        <SafeImage src={img} alt="Sharh rasmi" className="w-full h-full object-cover" />
+                        <SafeImage src={img} alt="Sharh rasmi" optimizeWidth={200} optimizeQuality={72} className="w-full h-full object-cover" />
                       </button>
                     ))}
                   </div>
